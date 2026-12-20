@@ -3,36 +3,6 @@ package com.ailefilmi.app
 import java.util.Calendar
 import java.util.TimeZone
 
-/** Seçilen bir fotoğraf ya da video. [timeMs] bilinmiyorsa -1. */
-data class Clip(
-    val uri: String,
-    val isVideo: Boolean,
-    val timeMs: Long,
-    val durationMs: Long = 0,
-    val sharpness: Double = Double.MAX_VALUE,
-    val hash: Long = 0L,
-)
-
-data class Chapter(val title: String, val clips: List<Clip>)
-
-object Config {
-    const val PHOTO_MS = 4_000L
-    const val TITLE_MS = 3_000L
-    const val FADE_MS = 500L
-
-    /** Küçültülmüş görüntünün Laplace varyansı bunun altındaysa bulanık sayılır. */
-    const val BLUR_MIN = 15.0
-
-    /** İki karenin ortalama-hash farkı bu değer ya da altındaysa kopya sayılır. */
-    const val DUP_MAX_HAMMING = 5
-
-    /** Kopya ararken zaman sırasında kaç önceki kareye bakılır. */
-    const val DUP_WINDOW = 6
-
-    const val CHAPTER_GAP_MS = 14L * 24 * 3600 * 1000
-    const val CHAPTER_MIN_CLIPS = 8
-}
-
 object Chapters {
     private val MONTHS = arrayOf(
         "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
@@ -99,6 +69,24 @@ object Chapters {
         return if (unknown.isEmpty()) chapters else chapters + Chapter(UNKNOWN_TITLE, unknown)
     }
 
+    /**
+     * Kategoriye göre bölümler: her kategori kendi bölümünü açar (anlatım sırası [Category] sırasıdır),
+     * kare sayısı [Config.CATEGORY_MIN_CLIPS]'ten az olanlar "Günlük hayattan anlar"a katılır.
+     * Bölüm içinde zaman sırası korunur.
+     */
+    fun groupByCategory(sorted: List<Clip>): List<Chapter> {
+        val by = sorted.groupBy { it.category }.toMutableMap()
+        val small = by.filter { (c, v) -> c != Category.DAILY && v.size < Config.CATEGORY_MIN_CLIPS }.keys
+        for (c in small) {
+            by[Category.DAILY] = (by[Category.DAILY].orEmpty() + by.remove(c)!!)
+        }
+        return Category.values().mapNotNull { c ->
+            by[c]?.takeIf { it.isNotEmpty() }?.let {
+                Chapter(c.tr, Selector.chrono(it), c.mood)
+            }
+        }
+    }
+
     fun title(startMs: Long, endMs: Long, tz: TimeZone = TimeZone.getDefault()): String {
         val a = cal(startMs, tz)
         val b = cal(endMs, tz)
@@ -112,6 +100,12 @@ object Chapters {
         } else {
             "${MONTHS[ma]} – ${MONTHS[mb]} $y"
         }
+    }
+
+    /** "14 Temmuz 2019" */
+    fun dateLabel(ms: Long, tz: TimeZone = TimeZone.getDefault()): String {
+        val c = cal(ms, tz)
+        return "${c.get(Calendar.DAY_OF_MONTH)} ${MONTHS[c.get(Calendar.MONTH)]} ${c.get(Calendar.YEAR)}"
     }
 
     /** YouTube bölüm zaman damgası: m:ss, bir saati geçince h:mm:ss. */
