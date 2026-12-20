@@ -245,20 +245,41 @@ void main() {
         col = t < 0.5 ? tapA(p) * (1.0 - ease(t * 2.0)) : tapB(p) * ease(t * 2.0 - 1.0);
     }
 
-    if (uGrade > 0.5) {
-        col = clamp(col, 0.0, 1.0);
+    // uGrade: 0 doğal, 1 sinematik, 2 canlı, 3 nostaljik, 4 siyah-beyaz
+    float vig = length((p - 0.5) * vec2(1.0, 1.0 / uAspect * 1.6)) * 1.35;
+    float grain = hash(floor(p * uRes) + vec2(mod(uTime * 37.0, 509.0), mod(uTime * 61.0, 487.0))) - 0.5;
+    col = clamp(col, 0.0, 1.0);
+    if (uGrade > 3.5) {
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        l = mix(l, l * l * (3.0 - 2.0 * l), 0.35);
+        col = vec3(l) * vec3(1.0, 0.995, 0.985);
+        col *= mix(1.0, 0.72, smoothstep(0.40, 1.05, vig));
+        col += grain * 0.024;
+    } else if (uGrade > 2.5) {
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        col = mix(vec3(l), col, 0.78);
+        col = col * 0.88 + 0.07;
+        col *= vec3(1.06, 1.0, 0.86);
+        col += vec3(0.02, 0.012, -0.01) * (1.0 - l);
+        col *= mix(1.0, 0.70, smoothstep(0.38, 1.05, vig));
+        col += grain * 0.032;
+    } else if (uGrade > 1.5) {
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.28);
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        col = mix(vec3(l), col, 1.24);
+        col *= vec3(1.02, 1.0, 0.98);
+        col *= mix(1.0, 0.88, smoothstep(0.5, 1.1, vig));
+        col += grain * (1.5 / 255.0);
+    } else if (uGrade > 0.5) {
         col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
         float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
         col = mix(vec3(lum), col, 1.07);
         col *= vec3(1.025, 1.0, 0.965);
         col += vec3(0.014, 0.008, 0.0) * (1.0 - lum);
-        float dv = length((p - 0.5) * vec2(1.0, 1.0 / uAspect * 1.6)) * 1.35;
-        col *= mix(1.0, 0.78, smoothstep(0.42, 1.05, dv));
-        float n = hash(floor(p * uRes) + vec2(mod(uTime * 37.0, 509.0), mod(uTime * 61.0, 487.0))) - 0.5;
-        col += n * 0.018;
+        col *= mix(1.0, 0.78, smoothstep(0.42, 1.05, vig));
+        col += grain * 0.018;
     } else {
-        float n = hash(floor(p * uRes) + vec2(mod(uTime * 37.0, 509.0), 0.0)) - 0.5;
-        col += n * (1.5 / 255.0);
+        col += grain * (1.5 / 255.0);
     }
     col *= uFade;
     if (p.y < uBar || p.y > 1.0 - uBar) col = vec3(0.0);

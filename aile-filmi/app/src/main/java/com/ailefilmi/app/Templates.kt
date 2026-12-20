@@ -29,6 +29,8 @@ data class FilmTemplate(
     val desc: String,
     val photos: Int,
     val videos: Int,
+    /** Kartta gösterilecek kapak karesi. */
+    val cover: Clip? = null,
 )
 
 /** Şablondan çıkan film: bölümler ve ayar üzerine yazmaları (null = kullanıcının ayarı). */
@@ -82,11 +84,22 @@ object Templates {
         val build: (List<Clip>, List<Clip>, Def) -> Production?,
     )
 
-    fun catalog(inp: TemplateInput): List<FilmTemplate> = defs(inp).mapNotNull { d ->
-        val p = if (d.videoOnly) 0 else inp.photos.count(d.photo)
-        val v = d.video?.let { f -> inp.videos.count(f) } ?: 0
-        val ok = if (d.videoOnly) v >= MIN_VIDEOS else p >= d.minPhotos
-        if (ok) FilmTemplate(d.id, d.group, d.title, d.desc, p, v) else null
+    fun catalog(inp: TemplateInput): List<FilmTemplate> {
+        val used = HashSet<String>()
+        return defs(inp).mapNotNull { d ->
+            val ps = if (d.videoOnly) emptyList() else inp.photos.filter(d.photo)
+            val vs = d.video?.let { f -> inp.videos.filter(f) } ?: emptyList()
+            val ok = if (d.videoOnly) vs.size >= MIN_VIDEOS else ps.size >= d.minPhotos
+            if (ok) FilmTemplate(d.id, d.group, d.title, d.desc, ps.size, vs.size, coverOf(if (d.videoOnly) vs else ps, used)) else null
+        }
+    }
+
+    /** Kapak: en iyi karelerden, başka kartlarda kullanılmamış olanı (kartlar birbirine benzemesin). */
+    private fun coverOf(clips: List<Clip>, used: MutableSet<String>): Clip? {
+        val top = clips.sortedByDescending { it.score + 2.0 * it.persons.size + (if (it.faces > 0) 1.0 else 0.0) }.take(24)
+        val pick = top.firstOrNull { it.uri !in used } ?: top.firstOrNull()
+        pick?.let { used += it.uri }
+        return pick
     }
 
     fun build(id: String, inp: TemplateInput): Production? {

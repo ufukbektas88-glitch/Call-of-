@@ -39,6 +39,10 @@ data class Stats(
     /** Bulunan yüz ve kişi sayıları. */
     val faces: Int = 0,
     val people: Int = 0,
+    /** Yıl tanısı: taranan fotoğraflar / seçili kişilerin olduğu kareler / filme girenler. */
+    val scannedYears: Map<Int, Int> = emptyMap(),
+    val familyYears: Map<Int, Int> = emptyMap(),
+    val chosenYears: Map<Int, Int> = emptyMap(),
 )
 
 data class Plan(val settings: Settings, val chapters: List<Chapter>, val stats: Stats, val totalMs: Long, val production: Production? = null)
@@ -98,6 +102,10 @@ class Pipeline(context: Context) {
     private var clusters: List<People.Cluster> = emptyList()
     private val clusterOf = java.util.IdentityHashMap<Face, Int>()
     private var assign: Map<Int, Int> = emptyMap()
+    /** Mesajlaşma klasörlerinden gelenler (ortam karesi olarak kullanılmaz: "caps", ekran resmi riski). */
+    private val socialUris = HashSet<String>()
+    /** Çözümlenen tüm fotoğrafların yıllara dağılımı (bulanık/kopya dahil; tanı için). */
+    private var scannedYears: Map<Int, Int> = emptyMap()
     private var transformer: Transformer? = null
 
     private fun check() {
@@ -210,11 +218,24 @@ class Pipeline(context: Context) {
         }
 
         val clips = ArrayList<Clip>(assets.size)
+        socialUris.clear()
         var unreadable = 0
         for (i in assets.indices) {
             val c = cache[keys[i]]
-            if (c == null) unreadable++ else clips += c.copy(durationMs = if (c.isVideo && c.durationMs <= 0) assets[i].durationMs else c.durationMs)
+            if (c == null) {
+                unreadable++
+                continue
+            }
+            val a = assets[i]
+            // eski önbellek kayıtlarında da dosya adındaki tarih düzeltmesi geçerli olsun
+            val t = Dates.resolve(c.timeMs, a.modifiedMs, a.name)
+            clips += c.copy(
+                timeMs = t,
+                durationMs = if (c.isVideo && c.durationMs <= 0) a.durationMs else c.durationMs,
+            )
+            if (a.social) socialUris += c.uri
         }
+        scannedYears = clips.filter { !it.isVideo && it.timeMs >= 0 }.groupingBy { yearOf(it.timeMs) }.eachCount().toSortedMap()
         var blurry = 0
         val usable = clips.filter { c ->
             if (c.isVideo) return@filter true
@@ -337,7 +358,7 @@ class Pipeline(context: Context) {
             val fam = photos0.filter { Family.photoOk(it) }
             strangers = photos0.size - fam.size
             val famEvents = fam.groupingBy { it.event }.eachCount()
-            val ctxShots = if (s.contextShots) Family.context(photos0.filter { it.faces == 0 }, famEvents, fam.size) else emptyList()
+            val ctxShots = if (s.contextShots) Family.context(photos0.filter { it.faces == 0 && it.uri !in socialUris }, famEvents, fam.size) else emptyList()
             photos = fam + ctxShots
             videos = videos0.filter { Family.videoOk(it) }
         } else {
@@ -365,6 +386,10 @@ class Pipeline(context: Context) {
             byCategory = chosenClips.filter { !it.isVideo }.groupingBy { it.category }.eachCount(), eligible = photos.size,
             yearCounts = yearCounts, droppedVideos = estimate.dropped, strangers = strangers,
             faces = clusters.sumOf { it.count }, people = people.size,
+            scannedYears = scannedYears,
+            familyYears = (if (recognition) photos0.filter { it.persons.isNotEmpty() } else photos0)
+                .filter { it.timeMs >= 0 }.groupingBy { yearOf(it.timeMs) }.eachCount().toSortedMap(),
+            chosenYears = chosenClips.filter { it.timeMs >= 0 }.groupingBy { yearOf(it.timeMs) }.eachCount().toSortedMap(),
         )
         JobState.plan = Plan(ps.copy(template = chosen.id), chapters, stats, totalMs, prod)
         status("Plan hazır.")
@@ -470,8 +495,7 @@ class Pipeline(context: Context) {
         val cur = JobState.settings
         val s = (plan.production?.let { applyProduction(cur, it) } ?: cur.copy(layout = plan.settings.layout))
         val montage = plan.production?.montage == true
-        val h = s.height
-        val w = h * 16 / 9
+        val (w, h) = s.format.size(s.height)
         attempts.clear()
         val dir = File(ctx.cacheDir, "frames").also { it.deleteRecursively(); it.mkdirs() }
         val r = Renderer(ctx, w, h, dir)
@@ -509,7 +533,8 @@ class Pipeline(context: Context) {
         val introBg = r.introBackground(hero)
         val cardBgs = chapters.mapIndexed { i, ch -> r.chapterBackground("b$i", best(ch)) }
         val outroBg = r.outroBackground()
-        val coverBmp = Renderer(ctx, 1280, 720, dir).cover(s.title, range, hero)
+        val (cvW, cvH) = s.format.size(720)
+        val coverBmp = Renderer(ctx, cvW, cvH, dir).cover(s.title, range, hero)
         coverFile = File(dir, "kapak.jpg").also { f -> f.outputStream().use { coverBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) } }
         coverBmp.recycle()
 
@@ -589,7 +614,7 @@ class Pipeline(context: Context) {
                 continue
             }
             try {
-                Engine(ctx, cfg.w, cfg.h, tl, media, s.cinematic, s.letterbox, audio).run(cfg, out, { cancelled }) { f ->
+                Engine(ctx, cfg.w, cfg.h, tl, media, s.look, s.letterbox && s.format == VideoFormat.LANDSCAPE, audio).run(cfg, out, { cancelled }) { f ->
                     status("Film oluşturuluyor… %${(f * 100).toInt()}", 45 + (f * 53).toInt())
                 }
                 used = cfg.label
@@ -752,7 +777,8 @@ class Pipeline(context: Context) {
             segs = Selector.planMusic(runs, trackMs)
         }
         val spec = FilmSpec(s, chapters, baked, intro, cards, outro)
-        val film = FilmBuilder(1920.coerceAtMost(s.height * 16 / 9), 1080.coerceAtMost(s.height)).build(
+        val (fw, fh) = s.format.size(minOf(1080, s.height))
+        val film = FilmBuilder(fw, fh).build(
             spec, segs, files, if (s.music == MusicMode.OWN && s.ownMusicUri.isNotEmpty()) Uri.parse(s.ownMusicUri) else null,
         )
         main.post { startTransformer(film, s, chapters) }

@@ -105,6 +105,33 @@ enum class TransitionStyle(val tr: String) {
 enum class MusicMode { AUTO, OWN, NONE }
 
 /** Kullanıcının değiştirebildiği ayarlar. [targetCount] 0 = otomatik, -1 = uygun olanların hepsi. */
+/** Renk görünümleri; sıra Shaders'taki uGrade ile aynı. */
+enum class Look(val tr: String, val desc: String) {
+    NATURAL("Doğal", "Renkler olduğu gibi"),
+    CINEMATIC("Sinematik", "Sıcak tonlar, vinyet, ince gren"),
+    VIVID("Canlı", "Doygun, parlak renkler"),
+    VINTAGE("Nostaljik", "Solgun, sıcak, eski film"),
+    MONO("Siyah-beyaz", "Zamansız klasik"),
+}
+
+/** Çıktı biçimi: [w]:[h] oranı. */
+enum class VideoFormat(val tr: String, val desc: String, val w: Int, val h: Int) {
+    LANDSCAPE("YouTube · TV", "16:9 yatay", 16, 9),
+    PORTRAIT("Reels · Shorts · TikTok", "9:16 dikey", 9, 16),
+    SQUARE("Instagram gönderi", "1:1 kare", 1, 1),
+    ;
+
+    /** Kısa kenarı [short] olan çift sayılı boyutlar (kodlayıcılar çift ister). */
+    fun size(short: Int): Pair<Int, Int> {
+        fun even(v: Int) = v and 1.inv()
+        return when (this) {
+            LANDSCAPE -> even(short * 16 / 9) to short
+            PORTRAIT -> short to even(short * 16 / 9)
+            SQUARE -> short to short
+        }
+    }
+}
+
 data class Settings(
     val title: String = "Ailemizin Hikâyesi",
     val targetCount: Int = 0,
@@ -116,13 +143,16 @@ data class Settings(
     val includeVideos: Boolean = true,
     val maxVideoSec: Int = 10,
     val excludeScreenshots: Boolean = true,
-    val includeMessaging: Boolean = false,
+    /** WhatsApp/Telegram vb. klasörleri (eski aile fotoğrafları çoğunlukla buradadır). */
+    val includeMessaging: Boolean = true,
     val enabledCategories: Set<Category> = Category.values().toSet(),
     /** Filme alınmayacak yıllar (tarihi bilinmeyenler her zaman dahildir). */
     val excludedYears: Set<Int> = emptySet(),
     val transitions: TransitionStyle = TransitionStyle.ELEGANT,
-    /** Sinematik renk, vinyet ve film greni. */
-    val cinematic: Boolean = true,
+    /** Renk görünümü (filtre). */
+    val look: Look = Look.CINEMATIC,
+    /** Video biçimi: YouTube 16:9, Reels/Shorts 9:16, Instagram 1:1. */
+    val format: VideoFormat = VideoFormat.LANDSCAPE,
     /** 2.39:1 sinema bantları. */
     val letterbox: Boolean = false,
     /** Seçilen film şablonu ([Templates]). */

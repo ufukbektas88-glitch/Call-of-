@@ -86,7 +86,7 @@ class Analyzer(private val ctx: Context) {
     /** Video: örnek karelerde yüzler ve imzalar; ortadaki karede etiketler. */
     fun video(a: Asset): Clip {
         val c = Clip(
-            uri = a.uri.toString(), isVideo = true, timeMs = if (a.takenMs >= 0) a.takenMs else a.modifiedMs,
+            uri = a.uri.toString(), isVideo = true, timeMs = Dates.resolve(a.takenMs, a.modifiedMs, a.name),
             durationMs = a.durationMs, width = a.width, height = a.height,
         )
         val r = MediaMetadataRetriever()
@@ -185,7 +185,7 @@ class Analyzer(private val ctx: Context) {
                 if (net != null && b.width() >= 22) {
                     var src = bmp
                     var k = 1f
-                    if (b.width() < 72 && uri != null) {
+                    if (b.width() < 100 && uri != null) {
                         if (!hiTried) {
                             hiTried = true
                             hi = try {
@@ -236,20 +236,20 @@ class Analyzer(private val ctx: Context) {
     }
 
     private fun photoTime(a: Asset): Long {
-        if (a.takenMs >= 0) return a.takenMs
+        if (a.takenMs >= 0) return Dates.resolve(a.takenMs, a.modifiedMs, a.name)
         try {
             ctx.contentResolver.openInputStream(a.uri)?.use { s ->
                 val exif = ExifInterface(s)
                 val raw = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
                 if (raw != null) {
                     val t = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(raw)?.time ?: -1L
-                    if (t > 0) return t
+                    if (t > 0) return Dates.resolve(t, a.modifiedMs, a.name)
                 }
             }
         } catch (e: Exception) {
             // EXIF yok ya da bozuk: dosya tarihine düş.
         }
-        return if (a.modifiedMs > 0) a.modifiedMs else -1L
+        return Dates.resolve(-1, a.modifiedMs, a.name)
     }
 
     private fun luma(c: Int) = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)).toInt()

@@ -21,11 +21,13 @@ object SettingsStore {
             includeVideos = p.getBoolean("videos", d.includeVideos),
             maxVideoSec = p.getInt("maxVideoSec", d.maxVideoSec),
             excludeScreenshots = p.getBoolean("noShots", d.excludeScreenshots),
-            includeMessaging = p.getBoolean("messaging", d.includeMessaging),
+            includeMessaging = p.getBoolean("messaging2", d.includeMessaging),
             enabledCategories = cats?.takeIf { it.isNotEmpty() } ?: d.enabledCategories,
             excludedYears = p.getStringSet("noYears", null)?.mapNotNull { it.toIntOrNull() }?.toSet() ?: d.excludedYears,
             transitions = enumOf(p.getString("transitions", null), d.transitions),
-            cinematic = p.getBoolean("cinematic", d.cinematic),
+            // eski sürümlerdeki "sinematik" onay kutusu → görünüm
+            look = enumOf(p.getString("look", null), if (p.getBoolean("cinematic", true)) Look.CINEMATIC else Look.NATURAL),
+            format = enumOf(p.getString("format", null), d.format),
             letterbox = p.getBoolean("letterbox", d.letterbox),
             template = p.getString("template", d.template) ?: d.template,
             contextShots = p.getBoolean("context", d.contextShots),
@@ -39,11 +41,11 @@ object SettingsStore {
             .putString("ownMusic", s.ownMusicUri).putInt("height", s.height)
             .putInt("photoSec", s.photoSec).putBoolean("videos", s.includeVideos)
             .putInt("maxVideoSec", s.maxVideoSec).putBoolean("noShots", s.excludeScreenshots)
-            .putBoolean("messaging", s.includeMessaging)
+            .putBoolean("messaging2", s.includeMessaging)
             .putStringSet("cats", s.enabledCategories.map { it.name }.toSet())
             .putStringSet("noYears", s.excludedYears.map { it.toString() }.toSet())
             .putString("transitions", s.transitions.name)
-            .putBoolean("cinematic", s.cinematic).putBoolean("letterbox", s.letterbox)
+            .putString("look", s.look.name).putString("format", s.format.name).putBoolean("letterbox", s.letterbox)
             .putString("template", s.template).putBoolean("context", s.contextShots)
             .apply()
     }

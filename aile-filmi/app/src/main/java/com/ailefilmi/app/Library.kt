@@ -17,18 +17,33 @@ data class Asset(
     val height: Int,
     val durationMs: Long,
     val bucket: String,
+    /** Dosya adı (tarih çıkarmak için: IMG-20230514-WA0012.jpg). */
+    val name: String = "",
+    /** Mesajlaşma/sosyal uygulama klasöründen (yabancı ve "caps" olasılığı yüksek). */
+    val social: Boolean = false,
 )
 
 /** Telefondaki tüm fotoğraf ve videoları izinle (READ_MEDIA_*) listeler; filtreleri uygular. */
 object Library {
     private val SCREEN = listOf("screenshot", "ekran görüntü", "ekran goruntu", "screen record", "ekran kayd", "screenrecord")
+    /**
+     * Mesajlaşma uygulamaları. Eski aile fotoğraflarının çoğu (2023-2024 gibi) buralarda ya da
+     * İndirilenler/Takeout/Bluetooth klasörlerinde durur; bu yüzden varsayılan olarak taranır, yabancı
+     * yüzleri kişi filtresi eler. İndirilenler, Takeout, Restored, Bluetooth hiçbir zaman dışlanmaz.
+     */
     private val MESSAGING = listOf(
         "whatsapp", "telegram", "instagram", "messenger", "signal", "snapchat", "viber",
-        "facebook", "twitter", "tiktok", "download", "indirilen", "bluetooth",
+        "facebook", "twitter", "tiktok", "bip",
     )
+    private val STICKERS = listOf("sticker", "çıkartma", "gif", "meme", "wallpaper", "duvar kağıdı")
 
     /** Çok küçük görüntüler (küçük resim, sticker) filmde kötü durur. */
-    const val MIN_SHORT_SIDE = 720
+    const val MIN_SHORT_SIDE = 600
+
+    fun social(bucket: String): Boolean {
+        val b = bucket.lowercase()
+        return MESSAGING.any { b.contains(it) }
+    }
 
     fun scan(ctx: Context, s: Settings, cancelled: () -> Boolean = { false }): List<Asset> {
         val out = ArrayList<Asset>()
@@ -41,6 +56,7 @@ object Library {
         val b = bucket.lowercase()
         if (b == "ailefilmi") return true // uygulamanın kendi çıktıları
         if (s.excludeScreenshots && SCREEN.any { b.contains(it) }) return true
+        if (STICKERS.any { b.contains(it) }) return true
         if (!s.includeMessaging && MESSAGING.any { b.contains(it) }) return true
         return false
     }
@@ -49,7 +65,7 @@ object Library {
         val base = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val proj = arrayListOf(
-            MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DISPLAY_NAME,
         )
         if (video) proj += MediaStore.Video.VideoColumns.DURATION
         ctx.contentResolver.query(base, proj.toTypedArray(), null, null, "${MediaStore.MediaColumns.DATE_TAKEN} ASC")?.use { c ->
@@ -60,6 +76,7 @@ object Library {
             val iH = c.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
             val iB = c.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             val iM = c.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+            val iN = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
             val iD = if (video) c.getColumnIndexOrThrow(MediaStore.Video.VideoColumns.DURATION) else -1
             while (c.moveToNext()) {
                 if (cancelled()) return
@@ -82,6 +99,8 @@ object Library {
                     height = h,
                     durationMs = dur,
                     bucket = bucket,
+                    name = c.getString(iN) ?: "",
+                    social = social(bucket),
                 )
             }
         }

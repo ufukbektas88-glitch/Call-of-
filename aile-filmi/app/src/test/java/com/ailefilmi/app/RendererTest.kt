@@ -128,4 +128,31 @@ class RendererTest {
         png(r.creditsLayer("6 FOTOĞRAF · 2017 – 2024"), "L_kunye.png")
         r.outroBackground()
     }
+
+    /** Dikey (Reels) ve kare biçimlerde yazılar kareye sığmalı ve orantılı olmalı. */
+    @Test
+    fun portraitAndSquareFormats() {
+        for (f in listOf(VideoFormat.PORTRAIT, VideoFormat.SQUARE)) {
+            val (fw, fh) = f.size(720)
+            assertEquals(720, minOf(fw, fh))
+            val r = Renderer(ctx, fw, fh, File(out, "fmt_${f.name}"))
+            val land = solid("fl_${f.name}", 2000, 1300, Color.rgb(200, 120, 80)).copy(faceX = 0.7f, faceY = 0.4f, faces = 1)
+            val port = solid("fp_${f.name}", 1200, 1600, Color.rgb(80, 160, 120))
+            val a = r.photo(land, 1)!!
+            val b = r.photo(port, 2)!!
+            val ba = decode(a.file)
+            assertEquals(fw, ba.width)
+            assertEquals(fh, ba.height)
+            // 3:4 dikey fotoğraf dikey filmde tam kareyi doldurur
+            if (f == VideoFormat.PORTRAIT) assertTrue(b.fullBleed)
+            val title = r.titleLayer("Kasım 2025 – Ocak 2026", "19 anı", false)
+            assertTrue(title.bmp.width == fw)
+            r.bake(r.chapterBackground("y", land), listOf(r.titleLayer("2019", "42 anı", true)), "yil.jpg")
+            r.bake(r.introBackground(land), listOf(r.coverTitleLayer("Elif'in Hikâyesi", "2016 – 2026")), "acilis.jpg")
+            r.bake(a.file, listOf(r.captionLayer("14 Temmuz 2019")), "altyazi.jpg")
+            r.bake(r.outroBackground(), listOf(r.outroLayer("Devam edecek…", "Elif'in Hikâyesi"), r.creditsLayer("128 FOTOĞRAF · 16 VİDEO")), "kapanis.jpg")
+            val cover = r.cover("Elif'in Hikâyesi", "2016 – 2026", land)
+            assertEquals(fw, cover.width)
+        }
+    }
 }

@@ -3,6 +3,14 @@
 Telefondaki fotoğraf ve videolardan, **seçim yapmana gerek kalmadan** tek bir aile filmi hazırlayan Android uygulaması.
 Her şey telefonda işlenir. Uygulamanın **internet izni yoktur**; hiçbir şey dışarı gönderilmez.
 
+## v5 yenilikleri
+
+- **Eksik eski fotoğraflar:** WhatsApp/Telegram/Instagram klasörleri artık varsayılan olarak taranır; İndirilenler, Takeout, Restored, Bluetooth hiçbir zaman dışlanmaz. En küçük kenar sınırı 600 piksele indi.
+- **Dosya adından tarih** (`Dates`): `IMG-20230514-WA0012.jpg`, `PXL_…`, `VID_…`, `WhatsApp Image 2023-05-14 at …`, epoch ms vb. EXIF'i silinmiş ve dosya tarihi "indirme günü" olan fotoğraflar doğru yıla yerleşir; eski önbellek kayıtları da yeniden çözümlenmeden düzeltilir.
+- **İzin uyarısı:** Android 14'te "yalnızca seçilen fotoğraflar" izni verildiyse uyarı ve "izni yeniden iste / ayarları aç" düğmeleri. Plan ekranında yıl yıl tanı: bulunan / seçili kişili / filme giren; boş yıllar için uyarı.
+- **Yüz tanıma:** yaşla bölünen grupların bağlanması (`People.link`): aynı karede birlikte görünen gruplar asla bağlanmaz (kardeşler), bir yıldan uzun boşlukta bağlanmaz; zaman sınırındaki yüzler yakınsa bağlanır. "Bu da Elif mi?" önerileri ve tek dokunuşla birleştirme. Küçük yüzler 100 pikselin altında yüksek çözünürlükten yeniden imzalanır.
+- **Tasarım:** koyu, kartlı arayüz; yuvarlak yüzler, kapak resimli film türü kartları, biçim (16:9 / 9:16 Reels-Shorts / 1:1), 5 filtre (Doğal, Sinematik, Canlı, Nostaljik, Siyah-beyaz), sabit alt eylem çubuğu.
+
 ## Nasıl çalışır
 1. **Tara ve çözümle:** Galerideki tüm fotoğraf ve videolar (izinle) ve fotoğraf seçicisiyle eklenen Google Fotoğraflar öğeleri taranır.
    Her dosya bir kez çözümlenir: netlik, kopya izi, ML Kit etiketleri, yüzler ve her yüzün **kimlik imzası**.

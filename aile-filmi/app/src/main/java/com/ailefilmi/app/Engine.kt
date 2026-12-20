@@ -58,7 +58,7 @@ class Engine(
     private val h: Int,
     private val tl: Timeline,
     private val media: List<ShotMedia>,
-    private val cinematic: Boolean,
+    private val look: Look,
     private val letterbox: Boolean,
     private val audio: EncodedTrack?,
 ) {
@@ -224,7 +224,7 @@ class Engine(
         val fm = if (b != null) media.getOrNull(b.index) else null
         composite.set("uFocus", fm?.focusX ?: 0.5f, fm?.focusY ?: 0.5f)
         composite.set("uSeed", (b?.index ?: 0).toFloat())
-        composite.set("uGrade", if (cinematic) 1f else 0f)
+        composite.set("uGrade", look.ordinal.toFloat())
         val fade = Ramp.up(t, 0, FADE_IN_US) * Ramp.down(t, tl.totalUs - FADE_OUT_US, tl.totalUs)
         composite.set("uFade", fade)
         composite.set("uBar", if (letterbox) ((1f - (w / 2.39f) / h) / 2f).coerceAtLeast(0f) else -1f)
@@ -309,12 +309,16 @@ class Engine(
         copy.tex("uTex", 0, small1.tex)
         copy.set("uDim", 0.5f)
         Gl.drawQuad(copy)
+        // Biçim çok farklıysa (yatay video dikey filmde) biraz yakınlaş: içerik büyük görünsün
+        val zoom = if (fr < 1.2f) 1.5f else 1.25f
         if (ar > fr) {
-            val hh = fr / ar
-            drawOes(v, 0f, 0.5f - hh / 2, 1f, 0.5f + hh / 2, 1f, 1f)
+            val car = max(fr, ar / zoom)
+            val hh = fr / car
+            drawOes(v, 0f, 0.5f - hh / 2, 1f, 0.5f + hh / 2, car / ar, 1f)
         } else {
-            val ww = ar / fr
-            drawOes(v, 0.5f - ww / 2, 0f, 0.5f + ww / 2, 1f, 1f, 1f)
+            val car = minOf(fr, ar * zoom)
+            val ww = car / fr
+            drawOes(v, 0.5f - ww / 2, 0f, 0.5f + ww / 2, 1f, 1f, ar / car)
         }
     }
 

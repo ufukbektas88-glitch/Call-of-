@@ -108,6 +108,7 @@ object Picked {
         var w = 0
         var h = 0
         var dur = 0L
+        var name = ""
         try {
             ctx.contentResolver.query(u, null, null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
@@ -117,6 +118,7 @@ object Picked {
                     col(MediaStore.MediaColumns.WIDTH)?.let { w = c.getInt(it) }
                     col(MediaStore.MediaColumns.HEIGHT)?.let { h = c.getInt(it) }
                     col(MediaStore.MediaColumns.DURATION)?.let { dur = c.getLong(it) }
+                    col(android.provider.OpenableColumns.DISPLAY_NAME)?.let { c.getString(it) }?.let { name = it }
                 }
             }
         } catch (e: Exception) {
@@ -139,7 +141,7 @@ object Picked {
             }
             if (dur < 2000) return null
         }
-        return Asset(u, video, if (taken > 0) taken else -1L, 0L, w, h, dur, "Google Fotoğraflar")
+        return Asset(u, video, if (taken > 0) taken else -1L, 0L, w, h, dur, "Google Fotoğraflar", name = name)
     }
 
     /** "20190714T153012.000Z" biçimi. */

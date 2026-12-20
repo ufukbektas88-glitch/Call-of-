@@ -85,18 +85,25 @@ object Encoders {
                 out += EncoderConfig(i.name, mime, cw, ch, bitrate(i, mime, br), profile, level, hw)
             }
         }
-        if (h >= 2160) {
+        // Kısa kenara göre (dikey ve kare biçimler de aynı kurallarla)
+        val short = minOf(w, h)
+        fun scaled(target: Int): Pair<Int, Int> {
+            if (short <= target) return w to h
+            val k = target.toFloat() / short
+            return ((w * k).toInt() and 1.inv()) to ((h * k).toInt() and 1.inv())
+        }
+        if (short >= 2160) {
             add(hevc, w, h, 40_000_000, true)
             add(avc, w, h, 48_000_000, true)
         }
-        val fw = if (h >= 2160) 1920 else w
-        val fh = if (h >= 2160) 1080 else h
+        val (fw, fh) = scaled(1080)
         add(avc, fw, fh, 16_000_000, true)
         add(avc, fw, fh, 12_000_000, true, CodecProfileLevel.AVCProfileBaseline, CodecProfileLevel.AVCLevel41)
         add(hevc, fw, fh, 12_000_000, true)
         add(avc, fw, fh, 10_000_000, false)
-        add(avc, 1280, 720, 8_000_000, true)
-        add(avc, 1280, 720, 5_000_000, false)
+        val (lw, lh) = scaled(720)
+        add(avc, lw, lh, 8_000_000, true)
+        add(avc, lw, lh, 5_000_000, false)
         return out.distinct()
     }
 
