@@ -17,7 +17,7 @@ import wave
 import numpy as np
 from scipy import signal
 
-SR = 44100
+SR = 48000
 TARGET_SECONDS = 215
 
 
@@ -239,7 +239,7 @@ def encode(wav, out):
            f"offset={m['target_offset']}")
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-af", flt,
-         "-ar", "44100", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out],
+         "-ar", "48000", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out],
         check=True,
     )
 

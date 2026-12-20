@@ -65,8 +65,89 @@ object Chapters {
                 (c.timeMs - last.timeMs > Config.CHAPTER_GAP_MS && cur.size >= Config.CHAPTER_MIN_CLIPS)
             if (newChapter) groups += mutableListOf(c) else cur!!.add(c)
         }
-        val chapters = groups.map { Chapter(title(it.first().timeMs, it.last().timeMs, tz), it) }
+        val merged = mergeSmall(groups)
+        val chapters = merged.map { Chapter(title(it.first().timeMs, it.last().timeMs, tz), it) }
         return if (unknown.isEmpty()) chapters else chapters + Chapter(UNKNOWN_TITLE, unknown)
+    }
+
+    /**
+     * Kare sayısı [Config.CHAPTER_MERGE_BELOW]'dan az olan grupları zaman olarak en yakın komşusuna
+     * katar; sıra korunur. Tek grup varsa dokunulmaz.
+     */
+    fun mergeSmall(groups: List<List<Clip>>, min: Int = Config.CHAPTER_MERGE_BELOW): List<List<Clip>> {
+        val g = groups.filter { it.isNotEmpty() }.map { it.toMutableList() }.toMutableList()
+        while (g.size > 1) {
+            val i = g.indices.filter { g[it].size < min }.minByOrNull { g[it].size } ?: break
+            val target = when {
+                i == 0 -> 1
+                i == g.size - 1 -> i - 1
+                else -> {
+                    // zaman aralığı daha kısa olan komşuya
+                    val before = gap(g[i - 1].last(), g[i].first())
+                    val after = gap(g[i].last(), g[i + 1].first())
+                    if (before <= after) i - 1 else i + 1
+                }
+            }
+            if (target < i) g[target].addAll(g[i]) else g[target].addAll(0, g[i])
+            g.removeAt(i)
+        }
+        return g
+    }
+
+    private fun gap(a: Clip, b: Clip): Long =
+        if (a.timeMs < 0 || b.timeMs < 0) Long.MAX_VALUE else kotlin.math.abs(b.timeMs - a.timeMs)
+
+    /**
+     * Yıllara göre: her yıl bir bölüm (büyük yıl kartıyla). Az kareli yıllar komşusuyla birleşir
+     * ("2018 – 2019"). Tarihi bilinmeyenler sona.
+     */
+    fun groupByYear(sorted: List<Clip>, tz: TimeZone = TimeZone.getDefault()): List<Chapter> {
+        val known = sorted.filter { it.timeMs >= 0 }
+        val unknown = sorted.filter { it.timeMs < 0 }
+        val byYear = known.groupBy { year(it.timeMs, tz) }.toSortedMap().values.toList()
+        val chapters = mergeSmall(byYear).map { clips ->
+            val a = year(clips.first().timeMs, tz)
+            val b = year(clips.last().timeMs, tz)
+            Chapter(if (a == b) "$a" else "$a – $b", clips, yearCard = true)
+        }
+        return if (unknown.isEmpty()) chapters else chapters + Chapter(UNKNOWN_TITLE, unknown)
+    }
+
+    /**
+     * Karışık: yıllar harmanlanır. Kareler ruh hâline göre bölümlere ayrılır (Huzurlu → Neşeli →
+     * Nostaljik → Duygusal; film duygusal bitsin). Bölüm içinde olaylar karıştırılır ama aynı yıldan
+     * iki olay mümkünse art arda gelmez; olay içindeki sıra korunur.
+     */
+    fun mixed(sorted: List<Clip>, moodOf: (Clip) -> Mood, seed: Long = 7L, tz: TimeZone = TimeZone.getDefault()): List<Chapter> {
+        val order = listOf(Mood.HUZURLU, Mood.NESELI, Mood.NOSTALJIK, Mood.DUYGUSAL)
+        val titles = mapOf(
+            Mood.HUZURLU to "Huzurlu anlar", Mood.NESELI to "Neşeli anlar",
+            Mood.NOSTALJIK to "Eski günler", Mood.DUYGUSAL to "Sevgi dolu anlar",
+        )
+        val byMood = sorted.groupBy(moodOf).toMutableMap()
+        // Küçük grupları en kalabalık gruba kat
+        val biggest = byMood.maxByOrNull { it.value.size }?.key ?: return emptyList()
+        for (m in byMood.keys.toList()) {
+            if (m != biggest && byMood[m]!!.size < Config.CATEGORY_MIN_CLIPS) {
+                byMood[biggest] = byMood[biggest]!! + byMood.remove(m)!!
+            }
+        }
+        val rnd = java.util.Random(seed)
+        return order.mapNotNull { m ->
+            val clips = byMood[m] ?: return@mapNotNull null
+            val events = clips.groupBy { it.event }.values.map { ev -> sort(ev) }.toMutableList()
+            java.util.Collections.shuffle(events, rnd)
+            // aynı yıl art arda gelmesin (açgözlü düzeltme)
+            fun yr(e: List<Clip>) = e.first().timeMs.let { if (it < 0) -1 else year(it, tz) }
+            for (i in 1 until events.size) {
+                if (yr(events[i]) == yr(events[i - 1]) && yr(events[i]) >= 0) {
+                    val j = (i + 1 until events.size).firstOrNull { yr(events[it]) != yr(events[i - 1]) }
+                    if (j != null) java.util.Collections.swap(events, i, j)
+                }
+            }
+            val flat = events.flatMap { ev -> ev.mapIndexed { k, c -> c.copy(eventStart = k == 0) } }
+            Chapter(titles.getValue(m), flat, m)
+        }
     }
 
     /**
@@ -94,7 +175,9 @@ object Chapters {
         val ma = a.get(Calendar.MONTH)
         val mb = b.get(Calendar.MONTH)
         return if (a.get(Calendar.YEAR) != b.get(Calendar.YEAR)) {
-            "$y – ${b.get(Calendar.YEAR)}"
+            val months = (b.get(Calendar.YEAR) - y) * 12 + mb - ma
+            if (months < 12) "${MONTHS[ma]} $y – ${MONTHS[mb]} ${b.get(Calendar.YEAR)}"
+            else "$y – ${b.get(Calendar.YEAR)}"
         } else if (ma == mb) {
             "${MONTHS[ma]} $y"
         } else {

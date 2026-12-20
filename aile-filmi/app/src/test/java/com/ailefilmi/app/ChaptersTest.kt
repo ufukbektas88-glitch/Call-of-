@@ -62,10 +62,7 @@ class ChaptersTest {
 
     @Test
     fun groupSplitsOnYearChange() {
-        val clips = listOf(
-            photo(ms(2019, 12, 30)), photo(ms(2019, 12, 31)),
-            photo(ms(2020, 1, 1)), photo(ms(2020, 1, 2)),
-        )
+        val clips = (20..26).map { photo(ms(2019, 12, it)) } + (1..6).map { photo(ms(2020, 1, it)) }
         val ch = Chapters.group(clips, utc)
         assertEquals(2, ch.size)
         assertEquals("Aralık 2019", ch[0].title)
@@ -73,11 +70,61 @@ class ChaptersTest {
     }
 
     @Test
+    fun tinyChaptersMergeIntoNearestNeighbour() {
+        // Ekran görüntüsündeki durum: Aralık 2026'da tek anı ayrı bölüm olmamalı
+        val autumn = (1..19).map { photo(ms(2026, 10, it)) }
+        val single = listOf(photo(ms(2026, 11, 30)))
+        val nextYear = (1..6).map { photo(ms(2027, 3, it)) }
+        val ch = Chapters.group(autumn + single + nextYear, utc)
+        assertTrue(ch.all { it.clips.size >= Config.CHAPTER_MERGE_BELOW })
+        assertEquals(26, ch.sumOf { it.clips.size })
+        assertEquals(20, ch[0].clips.size)     // Ekim'e daha yakın
+        assertEquals("Ekim – Kasım 2026", ch[0].title)
+    }
+
+    @Test
+    fun mergedChapterAcrossYearsGetsMonthYearTitle() {
+        val clips = (1..3).map { photo(ms(2025, 11, it)) } + (1..3).map { photo(ms(2026, 1, it)) }
+        val ch = Chapters.group(clips, utc)
+        assertEquals(1, ch.size)
+        assertEquals("Kasım 2025 – Ocak 2026", ch[0].title)
+    }
+
+    @Test
+    fun yearLayoutOneChapterPerYearWithBigCards() {
+        val clips = (1..6).map { photo(ms(2018, 5, it)) } + (1..2).map { photo(ms(2019, 7, it)) } +
+            (1..9).map { photo(ms(2021, 8, it)) } + photo(-1)
+        val ch = Chapters.groupByYear(clips, utc)
+        assertEquals(listOf("2018 – 2019", "2021", Chapters.UNKNOWN_TITLE), ch.map { it.title })
+        assertTrue(ch[0].yearCard && ch[1].yearCard)
+        assertEquals(8, ch[0].clips.size)
+    }
+
+    @Test
+    fun mixedLayoutInterleavesYearsAndGroupsByMood() {
+        var ev = 0
+        val clips = (2015..2024).flatMap { y ->
+            val e = ev++
+            (1..3).map { photo(ms(y, 6, it)).copy(event = e, category = if (y % 2 == 0) Category.HOLIDAY else Category.CELEBRATION) }
+        }
+        val ch = Selector.buildChapters(Layout.MIXED, clips, utc)
+        assertEquals(clips.size, ch.sumOf { it.clips.size })
+        // 2018 ve öncesi (en yeniden 6+ yıl eski) nostaljik bölüme gider
+        assertEquals(listOf("Huzurlu anlar", "Neşeli anlar", "Eski günler"), ch.map { it.title })
+        assertEquals(12, ch[2].clips.size)
+        for (c in ch) {
+            // olay içi sıra korunur
+            c.clips.groupBy { it.event }.values.forEach { e -> assertEquals(e.sortedBy { it.timeMs }, e) }
+            assertTrue(c.clips.first().eventStart)
+        }
+    }
+
+    @Test
     fun groupSplitsOnLongGapOnlyWhenChapterIsBigEnough() {
         val small = (1..3).map { photo(ms(2021, 1, it)) } + photo(ms(2021, 6, 1))
         assertEquals(1, Chapters.group(small, utc).size)
 
-        val big = (1..Config.CHAPTER_MIN_CLIPS).map { photo(ms(2021, 1, it)) } + photo(ms(2021, 6, 1))
+        val big = (1..Config.CHAPTER_MIN_CLIPS).map { photo(ms(2021, 1, it)) } + (1..5).map { photo(ms(2021, 6, it)) }
         val ch = Chapters.group(big, utc)
         assertEquals(2, ch.size)
         assertEquals("Ocak 2021", ch[0].title)

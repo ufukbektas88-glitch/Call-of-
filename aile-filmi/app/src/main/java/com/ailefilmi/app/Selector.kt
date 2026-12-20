@@ -130,12 +130,26 @@ object Selector {
     // ------------------------------------------------------------------ bölümler ve ruh hâli
 
     fun buildChapters(layout: Layout, selectedChrono: List<Clip>, tz: TimeZone = TimeZone.getDefault()): List<Chapter> =
+        chaptersFor(layout, selectedChrono, tz).map { it.copy(clips = markEventStarts(it.clips)) }
+
+    private fun chaptersFor(layout: Layout, selectedChrono: List<Clip>, tz: TimeZone): List<Chapter> =
         when (layout) {
             Layout.TIME -> {
                 val latest = selectedChrono.filter { it.timeMs >= 0 }.maxOfOrNull { it.timeMs } ?: -1L
                 Chapters.group(selectedChrono, tz).map { it.copy(mood = moodFor(it, latest, tz)) }
             }
+            Layout.YEARS -> {
+                val latest = selectedChrono.filter { it.timeMs >= 0 }.maxOfOrNull { it.timeMs } ?: -1L
+                Chapters.groupByYear(selectedChrono, tz).map { it.copy(mood = moodFor(it, latest, tz)) }
+            }
             Layout.CATEGORY -> Chapters.groupByCategory(selectedChrono)
+            Layout.MIXED -> {
+                val latest = selectedChrono.filter { it.timeMs >= 0 }.maxOfOrNull { it.timeMs } ?: -1L
+                Chapters.mixed(selectedChrono, { c ->
+                    if (latest >= 0 && c.timeMs >= 0 && year(c.timeMs, tz) <= year(latest, tz) - Config.NOSTALGIA_YEARS) Mood.NOSTALJIK
+                    else c.category.mood
+                }, tz = tz)
+            }
         }
 
     /** Eski bölümler nostaljik; diğerlerinde en çok kareye sahip kategorinin ruh hâli. */

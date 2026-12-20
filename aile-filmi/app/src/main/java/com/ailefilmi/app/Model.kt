@@ -1,11 +1,11 @@
 package com.ailefilmi.app
 
 /** Müzik ruh hâli; her biri assets/music/<dosya> altındaki özgün bir parçadır. */
-enum class Mood(val file: String, val tr: String) {
-    NESELI("neseli.m4a", "Neşeli"),
-    DUYGUSAL("duygusal.m4a", "Duygusal"),
-    HUZURLU("huzurlu.m4a", "Huzurlu"),
-    NOSTALJIK("nostaljik.m4a", "Nostaljik"),
+enum class Mood(val file: String, val tr: String, val bpm: Int) {
+    NESELI("neseli.m4a", "Neşeli", 108),
+    DUYGUSAL("duygusal.m4a", "Duygusal", 68),
+    HUZURLU("huzurlu.m4a", "Huzurlu", 84),
+    NOSTALJIK("nostaljik.m4a", "Nostaljik", 76),
 }
 
 /** Fotoğraf kategorileri. Sıra, "kategoriye göre" düzende bölümlerin anlatım sırasıdır. */
@@ -50,9 +50,23 @@ data class Clip(
     val eventStart: Boolean = false,
 )
 
-data class Chapter(val title: String, val clips: List<Clip>, val mood: Mood = Mood.DUYGUSAL)
+/** [yearCard]: bölüm kartında büyük yıl rakamı gösterilir ("Yıllara göre" düzen). */
+data class Chapter(
+    val title: String,
+    val clips: List<Clip>,
+    val mood: Mood = Mood.DUYGUSAL,
+    val yearCard: Boolean = false,
+)
 
-enum class Layout { TIME, CATEGORY }
+/** TIME: dönemlere göre, YEARS: her yıl bir bölüm, CATEGORY: konulara göre, MIXED: yıllar harmanlanır. */
+enum class Layout { TIME, YEARS, CATEGORY, MIXED }
+
+/** Geçiş üslubu. */
+enum class TransitionStyle(val tr: String) {
+    ELEGANT("Zarif"),
+    DYNAMIC("Dinamik"),
+    CLASSIC("Klasik"),
+}
 enum class MusicMode { AUTO, OWN, NONE }
 
 /** Kullanıcının değiştirebildiği ayarlar. [targetCount] 0 = otomatik, -1 = uygun olanların hepsi. */
@@ -69,7 +83,21 @@ data class Settings(
     val excludeScreenshots: Boolean = true,
     val includeMessaging: Boolean = false,
     val enabledCategories: Set<Category> = Category.values().toSet(),
-)
+    /** Filme alınmayacak yıllar (tarihi bilinmeyenler her zaman dahildir). */
+    val excludedYears: Set<Int> = emptySet(),
+    val transitions: TransitionStyle = TransitionStyle.ELEGANT,
+    /** Sinematik renk, vinyet ve film greni. */
+    val cinematic: Boolean = true,
+    /** 2.39:1 sinema bantları. */
+    val letterbox: Boolean = false,
+) {
+    /** Yalnızca seçimi/planı etkileyen alanlar (görünüm ayarları değişince plan yenilenmez). */
+    fun selection(): Settings = Settings().copy(
+        targetCount = targetCount, layout = layout, includeVideos = includeVideos,
+        excludeScreenshots = excludeScreenshots, includeMessaging = includeMessaging,
+        enabledCategories = enabledCategories, excludedYears = excludedYears,
+    )
+}
 
 object Config {
     const val TITLE_MS = 3_000L
@@ -88,6 +116,9 @@ object Config {
 
     const val CHAPTER_GAP_MS = 14L * 24 * 3600 * 1000
     const val CHAPTER_MIN_CLIPS = 8
+
+    /** Bundan az kareli bölümler komşusuna katılır ("1 anı" gibi bölümler olmasın). */
+    const val CHAPTER_MERGE_BELOW = 5
 
     /** Otomatik hedef: uygun fotoğrafların %25'i, en az 100, en çok 300. */
     const val AUTO_MIN = 100

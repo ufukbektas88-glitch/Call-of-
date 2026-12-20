@@ -23,6 +23,10 @@ object SettingsStore {
             excludeScreenshots = p.getBoolean("noShots", d.excludeScreenshots),
             includeMessaging = p.getBoolean("messaging", d.includeMessaging),
             enabledCategories = cats?.takeIf { it.isNotEmpty() } ?: d.enabledCategories,
+            excludedYears = p.getStringSet("noYears", null)?.mapNotNull { it.toIntOrNull() }?.toSet() ?: d.excludedYears,
+            transitions = enumOf(p.getString("transitions", null), d.transitions),
+            cinematic = p.getBoolean("cinematic", d.cinematic),
+            letterbox = p.getBoolean("letterbox", d.letterbox),
         )
     }
 
@@ -35,6 +39,9 @@ object SettingsStore {
             .putInt("maxVideoSec", s.maxVideoSec).putBoolean("noShots", s.excludeScreenshots)
             .putBoolean("messaging", s.includeMessaging)
             .putStringSet("cats", s.enabledCategories.map { it.name }.toSet())
+            .putStringSet("noYears", s.excludedYears.map { it.toString() }.toSet())
+            .putString("transitions", s.transitions.name)
+            .putBoolean("cinematic", s.cinematic).putBoolean("letterbox", s.letterbox)
             .apply()
     }
 

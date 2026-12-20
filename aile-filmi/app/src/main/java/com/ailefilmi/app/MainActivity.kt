@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var secondary: Button
     private lateinit var tertiary: Button
     private lateinit var musicText: TextView
+    private lateinit var yearsBox: LinearLayout
+    private var shownYears: Map<Int, Int>? = null
     private var pendingAction: String? = null
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -144,7 +146,7 @@ class MainActivity : ComponentActivity() {
     private fun render() {
         val phase = JobState.phase
         val plan = JobState.plan
-        val stale = plan != null && plan.settings != s
+        val stale = plan != null && plan.settings.selection() != s.selection()
 
         statusText.text = when (phase) {
             JobState.Phase.IDLE -> "Hazır. Aşağıdan ayarları gözden geçir, sonra arşivini taratıp film planını hazırlat."
@@ -162,9 +164,19 @@ class MainActivity : ComponentActivity() {
         if (plan != null) planText.text = planSummary(plan)
 
         when (phase) {
-            JobState.Phase.IDLE, JobState.Phase.ERROR -> {
+            JobState.Phase.IDLE -> {
                 show(primary, "Arşivimi tara ve film planını hazırla") { ensureAccessThen(FilmService.ACTION_SCAN) }
                 hide(secondary); hide(tertiary)
+            }
+            JobState.Phase.ERROR -> {
+                if (plan != null) {
+                    show(primary, "Filmi tekrar oluştur") { ensureAccessThen(FilmService.ACTION_RENDER) }
+                    show(secondary, "Arşivi yeniden tara") { ensureAccessThen(FilmService.ACTION_SCAN) }
+                } else {
+                    show(primary, "Arşivimi tara ve film planını hazırla") { ensureAccessThen(FilmService.ACTION_SCAN) }
+                    hide(secondary)
+                }
+                if (JobState.report != null) show(tertiary, "Hata raporunu paylaş") { shareReport() } else hide(tertiary)
             }
             JobState.Phase.SCANNING, JobState.Phase.RENDERING -> {
                 show(primary, "İptal") { start(FilmService.ACTION_CANCEL) }
@@ -177,17 +189,58 @@ class MainActivity : ComponentActivity() {
             }
             JobState.Phase.DONE -> {
                 show(primary, "Filmi paylaş") { share() }
-                show(secondary, "Yeni plan hazırla") { ensureAccessThen(FilmService.ACTION_SCAN) }
-                hide(tertiary)
+                show(secondary, "Aynı planla yeniden oluştur") { ensureAccessThen(FilmService.ACTION_RENDER) }
+                show(tertiary, "Yeni plan hazırla") { ensureAccessThen(FilmService.ACTION_SCAN) }
             }
         }
+        refreshYears(plan)
+    }
+
+    /** Yıllar bölümü: plandaki yıl dağılımına göre onay kutuları. */
+    private fun refreshYears(plan: Plan?) {
+        val counts = plan?.stats?.yearCounts ?: emptyMap()
+        if (counts == shownYears) return
+        shownYears = counts
+        yearsBox.removeAllViews()
+        if (counts.isEmpty()) {
+            yearsBox.addView(text("Arşiv tarandıktan sonra burada her yıl ve fotoğraf sayısı listelenir; istemediğin yılları çıkarabilirsin.", 13f, color = Color.rgb(100, 90, 78)))
+            return
+        }
+        yearsBox.addView(text("İşaretli yıllar filme girer. Yılları karıştırmak için Bölüm düzeninden \"Karışık\"ı seç.", 13f, color = Color.rgb(100, 90, 78)))
+        for ((year, n) in counts) {
+            check(yearsBox, "$year  ($n fotoğraf)", year !in s.excludedYears) { on ->
+                val next = if (on) s.excludedYears - year else s.excludedYears + year
+                if (counts.keys.all { it in next }) {
+                    statusText.text = "En az bir yıl seçili kalmalı."
+                    shownYears = null // kutuyu geri işaretlemek için yeniden çiz
+                } else {
+                    update(s.copy(excludedYears = next))
+                }
+            }
+        }
+    }
+
+    private fun shareReport() {
+        val uri = JobState.report ?: return
+        startActivity(
+            Intent.createChooser(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Aile Filmi hata raporu")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                },
+                "Hata raporunu paylaş",
+            ),
+        )
     }
 
     private fun doneText(): String {
         val r = JobState.result ?: return "Hazır!"
         val skip = if (r.skippedFrames > 0) "\n(${r.skippedFrames} fotoğraf işlenemediği için atlandı.)" else ""
+        val enc = if (r.encoder.isNotEmpty()) "\nKodlayıcı: ${r.encoder}" else ""
         return "Film hazır! Süre: ${Chapters.timestamp(r.totalMs)}\n" +
-            "• Film: Galeri → Movies/AileFilmi\n• Kapak: Pictures/AileFilmi\n• YouTube başlığı ve açıklaması: Download/AileFilmi$skip"
+            "• Film: Galeri → Movies/AileFilmi\n• Kapak: Pictures/AileFilmi\n• YouTube başlığı, açıklaması ve bölümleri: Download/AileFilmi$skip$enc"
     }
 
     private fun planSummary(p: Plan): String {
@@ -200,6 +253,11 @@ class MainActivity : ComponentActivity() {
         sb.append("  →  film süresi ≈ ${Chapters.timestamp(p.totalMs)}\n")
         if (st.selectedPhotos < Config.AUTO_MIN) {
             sb.append("(Uygun fotoğraf sayısı ${Config.AUTO_MIN}'ün altında kaldı; hepsi kullanıldı.)\n")
+        }
+        if (st.droppedVideos > 0) sb.append("(${st.droppedVideos} video 2 saniyeden kısa kaldığı için kullanılmayacak.)\n")
+        if (st.yearCounts.isNotEmpty()) {
+            val years = st.yearCounts.keys.filter { it !in p.settings.excludedYears }
+            if (years.isNotEmpty()) sb.append("Yıllar: ${years.first()}–${years.last()} (${years.size} yıl)\n")
         }
         sb.append("\nKategoriler: ")
         sb.append(
@@ -322,8 +380,41 @@ class MainActivity : ComponentActivity() {
         c1.addView(text("Fotoğraf sayısı", 13f).apply { setPadding(0, dp(10), 0, 0) })
         radios(c1, listOf("Otomatik (arşive göre 100–300)", "100", "200", "400", "Uygun olanların hepsi"), listOf(0, 100, 200, 400, -1), s.targetCount) { update(s.copy(targetCount = it)) }
         c1.addView(text("Bölüm düzeni", 13f).apply { setPadding(0, dp(10), 0, 0) })
-        radios(c1, listOf("Zamana göre (yıllar/dönemler)", "Kategoriye göre (tatil, aile, kutlama…)"), listOf(Layout.TIME, Layout.CATEGORY), s.layout) { update(s.copy(layout = it)) }
+        radios(
+            c1,
+            listOf(
+                "Dönemlere göre (zaman akışı)",
+                "Yıllara göre (her yıl bir bölüm, büyük yıl kartı)",
+                "Kategorilere göre (tatil, aile, kutlama…)",
+                "Karışık (yıllar harmanlanır, havaya göre bölümler)",
+            ),
+            listOf(Layout.TIME, Layout.YEARS, Layout.CATEGORY, Layout.MIXED), s.layout,
+        ) { update(s.copy(layout = it)) }
         col.addView(c1)
+
+        // --- yıllar
+        val cy = card()
+        cy.addView(heading("Yıllar"))
+        yearsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        cy.addView(yearsBox)
+        col.addView(cy)
+
+        // --- geçişler ve görünüm
+        val ct = card()
+        ct.addView(heading("Geçişler ve sinematik görünüm"))
+        radios(
+            ct,
+            listOf(
+                "Zarif — yumuşak çapraz geçiş, bulanık ve yakınlaşan geçiş, ışık sızması",
+                "Dinamik — kayma, silme, iris açılışı, hızlı yakınlaşma",
+                "Klasik — sade çapraz geçiş, bölümlerde siyaha kararma",
+            ),
+            listOf(TransitionStyle.ELEGANT, TransitionStyle.DYNAMIC, TransitionStyle.CLASSIC), s.transitions,
+        ) { update(s.copy(transitions = it)) }
+        check(ct, "Sinematik renk, vinyet ve film greni", s.cinematic) { update(s.copy(cinematic = it)) }
+        check(ct, "Sinema bantları (2.39:1, üst ve alt siyah şerit)", s.letterbox) { update(s.copy(letterbox = it)) }
+        ct.addView(text("Kesmeler müziğin vuruşlarına denk getirilir; geçişin en yoğun anı vuruşa oturur.", 12f, color = Color.rgb(100, 90, 78)))
+        col.addView(ct)
 
         // --- kategoriler
         val c2 = card()

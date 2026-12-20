@@ -2,6 +2,7 @@ package com.ailefilmi.app
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -30,33 +31,56 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
 
     // ------------------------------------------------------------------ fotoğraf
 
-    fun photo(clip: Clip, index: Int, caption: String?): File? {
+    /** İşlenmiş kare ve kare içindeki odak noktası (Ken Burns yakınlaşması buraya doğru). */
+    class Frame(val file: File, val focusX: Float, val focusY: Float, val fullBleed: Boolean)
+
+    fun photo(clip: Clip, index: Int): Frame? {
         val src = Bitmaps.decode(ctx, Uri.parse(clip.uri), max(w, h)) ?: return null
+        try {
+            return compose(src, "f_$index.jpg", clip.faceX, clip.faceY, clip.faces > 0)
+        } finally {
+            src.recycle()
+        }
+    }
+
+    /** Herhangi bir bitmap'ten (ör. açılamayan videonun karesi) film karesi. */
+    fun still(src: Bitmap, name: String): Frame = compose(src, name, 0.5f, 0.45f, false)
+
+    private fun compose(src: Bitmap, name: String, fx: Float, fy: Float, hasFace: Boolean): Frame {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         try {
             val c = Canvas(out)
             val r = src.width.toFloat() / src.height
+            val focus: FloatArray
+            val full: Boolean
             if (r in COVER_MIN..COVER_MAX) {
-                drawCover(c, src, clip.faceX, clip.faceY)
+                focus = drawCover(c, src, fx, fy)
+                full = true
             } else {
                 val bg = blurredBackdrop(src)
                 c.drawBitmap(bg, 0f, 0f, null)
                 bg.recycle()
                 c.drawColor(Color.argb(70, 0, 0, 0))
-                drawFit(c, src, if (r < 1f) 0.94f else 1f)
+                val dst = drawFit(c, src, if (r < 1f) 0.94f else 1f)
+                focus = floatArrayOf(
+                    (dst.left + fx * dst.width()) / w,
+                    (dst.top + fy * dst.height()) / h,
+                )
+                full = false
             }
-            if (caption != null) drawCaption(c, caption)
-            return save(out, "f_$index.jpg")
+            if (!hasFace) {
+                focus[0] = 0.5f; focus[1] = 0.45f
+            }
+            return Frame(save(out, name), focus[0], focus[1], full)
         } finally {
-            src.recycle()
             out.recycle()
         }
     }
 
-    // ------------------------------------------------------------------ kartlar
+    // ------------------------------------------------------------------ arka planlar (yazısız)
 
-    /** Bölüm kartı: en iyi kareden bulanık+karartılmış arka plan, ortada başlık. */
-    fun chapterCard(name: String, title: String, subtitle: String, bg: Clip?): File {
+    /** Bölüm kartı arka planı: bölümün en iyi karesi, bulanık ve karartılmış. */
+    fun chapterBackground(name: String, bg: Clip?): File {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         try {
             val c = Canvas(out)
@@ -71,24 +95,137 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
                 c.drawColor(Color.rgb(18, 14, 11))
             }
             vignette(c)
-            val p = textPaint(Color.rgb(250, 244, 232), h * 0.095f, Typeface.create(Typeface.SERIF, Typeface.NORMAL))
-            fit(p, title, w * 0.84f)
-            val cy = h * 0.5f
-            c.drawText(title, w / 2f, cy, p)
-            paint.color = Color.argb(210, 214, 184, 120)
-            c.drawRect(w / 2f - w * 0.05f, cy - p.textSize * 1.05f, w / 2f + w * 0.05f, cy - p.textSize * 1.05f + max(2f, h * 0.004f), paint)
-            if (subtitle.isNotEmpty()) {
-                val s = textPaint(Color.rgb(214, 200, 170), h * 0.042f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL))
-                s.letterSpacing = 0.12f
-                c.drawText(subtitle.uppercase(java.util.Locale("tr")), w / 2f, cy + h * 0.085f, s)
-            }
             return save(out, "k_$name.jpg")
         } finally {
             out.recycle()
         }
     }
 
-    /** Açılış/kapak: en iyi fotoğraf keskin, alt kısımda koyu geçiş ve başlık. [bitmap] kapak JPEG'i için de kullanılır. */
+    /** Açılış arka planı: en iyi fotoğraf keskin, alt kısmı koyu geçişli. */
+    fun introBackground(bg: Clip?): File {
+        val bmp = cover("", "", bg)
+        try {
+            return save(bmp, "k_intro.jpg")
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    fun outroBackground(): File {
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        try {
+            val c = Canvas(out)
+            paint.shader = RadialGradient(w / 2f, h * 0.45f, max(w, h) * 0.6f, Color.rgb(46, 34, 26), Color.rgb(10, 8, 6), Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+            paint.shader = null
+            vignette(c)
+            return save(out, "k_outro.jpg")
+        } finally {
+            out.recycle()
+        }
+    }
+
+    // ------------------------------------------------------------------ yazı katmanları
+
+    private fun layer(x0: Float, y0: Float, x1: Float, y1: Float, draw: (Canvas, Int, Int) -> Unit): TextLayer {
+        val lw = ((x1 - x0) * w).toInt().coerceAtLeast(2)
+        val lh = ((y1 - y0) * h).toInt().coerceAtLeast(2)
+        val bmp = Bitmap.createBitmap(lw, lh, Bitmap.Config.ARGB_8888)
+        draw(Canvas(bmp), lw, lh)
+        return TextLayer(bmp, x0, y0, x1, y1)
+    }
+
+    /** Alt köşede tarih yazısı (altında yumuşak koyu geçişle). */
+    fun captionLayer(text: String): TextLayer = layer(0f, 0.78f, 1f, 1f) { c, lw, lh ->
+        val p0 = Paint()
+        p0.shader = LinearGradient(0f, 0f, 0f, lh.toFloat(), Color.TRANSPARENT, Color.argb(150, 0, 0, 0), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, lw.toFloat(), lh.toFloat(), p0)
+        val p = textPaint(Color.argb(240, 255, 255, 255), h * 0.04f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL), Paint.Align.LEFT)
+        p.letterSpacing = 0.06f
+        p.setShadowLayer(h * 0.006f, 0f, h * 0.002f, Color.argb(200, 0, 0, 0))
+        // ince altın çizgi + metin
+        val x = w * 0.045f
+        val base = lh - h * 0.055f
+        val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 214, 184, 120) }
+        c.drawRect(x, base - p.textSize * 1.25f, x + w * 0.03f, base - p.textSize * 1.25f + max(2f, h * 0.003f), lp)
+        c.drawText(text, x, base, p)
+    }
+
+    /** Bölüm başlığı (yıl kartında dev yıl rakamı). */
+    fun titleLayer(title: String, subtitle: String, yearCard: Boolean): TextLayer = layer(0f, 0.2f, 1f, 0.8f) { c, lw, lh ->
+        val cy = lh * 0.5f
+        val tf = Typeface.create(Typeface.SERIF, if (yearCard) Typeface.BOLD else Typeface.NORMAL)
+        val p = textPaint(Color.rgb(250, 244, 232), h * (if (yearCard) 0.2f else 0.095f), tf)
+        if (yearCard) p.letterSpacing = 0.08f
+        p.setShadowLayer(h * 0.01f, 0f, h * 0.004f, Color.argb(160, 0, 0, 0))
+        fit(p, title, lw * 0.84f)
+        val baseY = cy + p.textSize * 0.32f
+        c.drawText(title, lw / 2f, baseY, p)
+        val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 214, 184, 120) }
+        val lineY = baseY - p.textSize * 1.08f
+        c.drawRect(lw / 2f - w * 0.05f, lineY, lw / 2f + w * 0.05f, lineY + max(2f, h * 0.004f), lp)
+        if (subtitle.isNotEmpty()) {
+            val s = textPaint(Color.rgb(226, 210, 178), h * 0.04f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL))
+            s.letterSpacing = 0.16f
+            s.setShadowLayer(h * 0.006f, 0f, h * 0.002f, Color.argb(160, 0, 0, 0))
+            fit(s, subtitle.uppercase(java.util.Locale("tr")), lw * 0.84f)
+            c.drawText(subtitle.uppercase(java.util.Locale("tr")), lw / 2f, baseY + h * (if (yearCard) 0.1f else 0.085f), s)
+        }
+    }
+
+    /** Açılış başlığı: sol altta büyük başlık ve tarih aralığı. */
+    fun coverTitleLayer(title: String, subtitle: String): TextLayer = layer(0f, 0.6f, 1f, 1f) { c, lw, lh ->
+        val p = textPaint(Color.WHITE, h * 0.115f, Typeface.create(Typeface.SERIF, Typeface.BOLD), Paint.Align.LEFT)
+        p.setShadowLayer(h * 0.01f, 0f, h * 0.004f, Color.argb(170, 0, 0, 0))
+        fit(p, title, w * 0.86f)
+        c.drawText(title, w * 0.07f, lh - h * 0.14f, p)
+        if (subtitle.isNotEmpty()) {
+            val s = textPaint(Color.rgb(226, 208, 168), h * 0.045f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL), Paint.Align.LEFT)
+            s.letterSpacing = 0.14f
+            c.drawText(subtitle.uppercase(java.util.Locale("tr")), w * 0.07f, lh - h * 0.07f, s)
+        }
+    }
+
+    /** Kapanış: ortada iki satır, altta küçük künye. */
+    fun outroLayer(line1: String, line2: String): TextLayer = layer(0f, 0.3f, 1f, 0.7f) { c, lw, lh ->
+        val p = textPaint(Color.rgb(250, 244, 232), h * 0.085f, Typeface.create(Typeface.SERIF, Typeface.ITALIC))
+        fit(p, line1, lw * 0.84f)
+        c.drawText(line1, lw / 2f, lh * 0.5f, p)
+        if (line2.isNotEmpty()) {
+            val s = textPaint(Color.rgb(214, 200, 170), h * 0.038f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL))
+            s.letterSpacing = 0.1f
+            fit(s, line2, lw * 0.84f)
+            c.drawText(line2, lw / 2f, lh * 0.5f + h * 0.085f, s)
+        }
+    }
+
+    fun creditsLayer(text: String): TextLayer = layer(0f, 0.86f, 1f, 0.97f) { c, lw, lh ->
+        val s = textPaint(Color.argb(170, 214, 200, 170), h * 0.026f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL))
+        s.letterSpacing = 0.12f
+        fit(s, text, lw * 0.9f)
+        c.drawText(text, lw / 2f, lh * 0.6f, s)
+    }
+
+    /** Yedek (basit) kodlama yolu için: katmanları kareye işler. Katman bitmap'leri serbest bırakılır. */
+    fun bake(frame: File, layers: List<TextLayer>, name: String): File {
+        val src = BitmapFactory.decodeFile(frame.absolutePath) ?: return frame
+        val out = src.copy(Bitmap.Config.ARGB_8888, true)
+        src.recycle()
+        try {
+            val c = Canvas(out)
+            for (l in layers) {
+                c.drawBitmap(l.bmp, null, RectF(l.x0 * w, l.y0 * h, l.x1 * w, l.y1 * h), paint)
+                l.bmp.recycle()
+            }
+            return save(out, name)
+        } finally {
+            out.recycle()
+        }
+    }
+
+    // ------------------------------------------------------------------ eski kartlar (YouTube kapağı)
+
+    /** Kapak/açılış: en iyi fotoğraf keskin, alt kısımda koyu geçiş ve başlık. */
     fun cover(title: String, subtitle: String, bg: Clip?): Bitmap {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
@@ -102,9 +239,11 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
         paint.shader = LinearGradient(0f, h * 0.35f, 0f, h.toFloat(), Color.TRANSPARENT, Color.argb(235, 8, 6, 4), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
         paint.shader = null
-        val p = textPaint(Color.WHITE, h * 0.115f, Typeface.create(Typeface.SERIF, Typeface.BOLD), Paint.Align.LEFT)
-        fit(p, title, w * 0.86f)
-        c.drawText(title, w * 0.07f, h * 0.86f, p)
+        if (title.isNotEmpty()) {
+            val p = textPaint(Color.WHITE, h * 0.115f, Typeface.create(Typeface.SERIF, Typeface.BOLD), Paint.Align.LEFT)
+            fit(p, title, w * 0.86f)
+            c.drawText(title, w * 0.07f, h * 0.86f, p)
+        }
         if (subtitle.isNotEmpty()) {
             val s = textPaint(Color.rgb(226, 208, 168), h * 0.045f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL), Paint.Align.LEFT)
             s.letterSpacing = 0.12f
@@ -113,48 +252,21 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
         return out
     }
 
-    fun coverCard(name: String, title: String, subtitle: String, bg: Clip?): File {
-        val bmp = cover(title, subtitle, bg)
-        try {
-            return save(bmp, "k_$name.jpg")
-        } finally {
-            bmp.recycle()
-        }
-    }
-
-    fun plainCard(name: String, line1: String, line2: String = ""): File {
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        try {
-            val c = Canvas(out)
-            c.drawColor(Color.rgb(18, 14, 11))
-            vignette(c)
-            val p = textPaint(Color.rgb(250, 244, 232), h * 0.085f, Typeface.create(Typeface.SERIF, Typeface.ITALIC))
-            fit(p, line1, w * 0.84f)
-            c.drawText(line1, w / 2f, h * 0.5f, p)
-            if (line2.isNotEmpty()) {
-                val s = textPaint(Color.rgb(214, 200, 170), h * 0.04f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL))
-                c.drawText(line2, w / 2f, h * 0.5f + h * 0.08f, s)
-            }
-            return save(out, "k_$name.jpg")
-        } finally {
-            out.recycle()
-        }
-    }
-
     // ------------------------------------------------------------------ çizim yardımcıları
 
     /** Kaynağı hedefi dolduracak şekilde ölçekler; yüz merkezi ([fx],[fy]) kırpılan bölgede kalır. */
-    private fun drawCover(c: Canvas, src: Bitmap, fx: Float, fy: Float) {
+    private fun drawCover(c: Canvas, src: Bitmap, fx: Float, fy: Float): FloatArray {
         val s = max(w.toFloat() / src.width, h.toFloat() / src.height)
         val vw = w / s
         val vh = h / s
         val left = (fx * src.width - vw / 2).coerceIn(0f, max(0f, src.width - vw))
         val top = (fy * src.height - vh / 2).coerceIn(0f, max(0f, src.height - vh))
         c.drawBitmap(src, Rect(left.toInt(), top.toInt(), (left + vw).toInt(), (top + vh).toInt()), Rect(0, 0, w, h), paint)
+        return floatArrayOf(((fx * src.width - left) / vw).coerceIn(0f, 1f), ((fy * src.height - top) / vh).coerceIn(0f, 1f))
     }
 
     /** Kaynağı kırpmadan ortalayıp sığdırır; arkasına yumuşak gölge çizer. */
-    private fun drawFit(c: Canvas, src: Bitmap, heightFraction: Float) {
+    private fun drawFit(c: Canvas, src: Bitmap, heightFraction: Float): RectF {
         val s = min(w.toFloat() / src.width, h * heightFraction / src.height)
         val dw = src.width * s
         val dh = src.height * s
@@ -166,16 +278,7 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
             c.drawRoundRect(RectF(dst.left - g, dst.top - g, dst.right + g, dst.bottom + g + g * 0.4f), g, g, sp)
         }
         c.drawBitmap(src, null, dst, paint)
-    }
-
-    private fun drawCaption(c: Canvas, text: String) {
-        paint.shader = LinearGradient(0f, h * 0.78f, 0f, h.toFloat(), Color.TRANSPARENT, Color.argb(150, 0, 0, 0), Shader.TileMode.CLAMP)
-        c.drawRect(0f, h * 0.78f, w.toFloat(), h.toFloat(), paint)
-        paint.shader = null
-        val p = textPaint(Color.argb(235, 255, 255, 255), h * 0.04f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL), Paint.Align.LEFT)
-        p.letterSpacing = 0.06f
-        p.setShadowLayer(h * 0.006f, 0f, h * 0.002f, Color.argb(200, 0, 0, 0))
-        c.drawText(text, w * 0.045f, h * 0.945f, p)
+        return dst
     }
 
     private fun vignette(c: Canvas) {
