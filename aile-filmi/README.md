@@ -4,22 +4,50 @@ Telefondaki fotoğraf ve videolardan, **seçim yapmana gerek kalmadan** tek bir 
 Her şey telefonda işlenir. Uygulamanın **internet izni yoktur**; hiçbir şey dışarı gönderilmez.
 
 ## Nasıl çalışır
-1. **Tara:** Galerideki tüm fotoğraf ve videolar (izinle) listelenir. Ekran görüntüleri, mesajlaşma ve indirilenler klasörleri varsayılan olarak dışarıda tutulur.
-2. **Ele:** Bulanık, aşırı karanlık ya da parlak kareler ve kopyalar atılır. Ekran görüntüsü, fiş ve belge gibi görüntüler cihaz üstü ML Kit ile ayıklanır.
-3. **Puanla ve seç:** Her fotoğraf netlik, pozlama, çözünürlük, yüz, gülümseme, göz açıklığı ve özel gün payına göre puanlanır.
-   Seçim olaylara (zaman kümelerine) göre dengeli yapılır: büyük bir olay filmi doldurmaz, küçük olaylar atlanmaz.
-   Otomatik hedef, uygun fotoğrafların %25'idir; **en az 100**, en çok 300.
-4. **Kategorilere ayır:** Aile, çocuklar, kutlamalar, tatil/deniz, geziler, doğa, hayvanlar, yemek, spor, günlük.
-5. **Yıllar:** Planda her yıl, fotoğraf sayısıyla birlikte listelenir. İstemediğin yılları çıkarabilirsin.
-6. **Bölüm düzeni:**
-   - Dönemlere göre
-   - **Yıllara göre:** her yıl bir bölüm, büyük yıl kartıyla
-   - Kategorilere göre
-   - **Karışık:** yıllar harmanlanır, bölümler havaya göre kurulur; aynı yıl mümkünse art arda gelmez.
-
-   5 anıdan küçük bölümler en yakın komşusuna katılır.
-7. **Müzik:** Her bölümün havasına göre otomatik seçilir: neşeli, duygusal, huzurlu ya da nostaljik (eski dönemler nostaljik çalar).
+1. **Tara ve çözümle:** Galerideki tüm fotoğraf ve videolar (izinle) ve fotoğraf seçicisiyle eklenen Google Fotoğraflar öğeleri taranır.
+   Her dosya bir kez çözümlenir: netlik, kopya izi, ML Kit etiketleri, yüzler ve her yüzün **kimlik imzası**.
+   Videolardan 3–8 örnek kare alınır. Sonuçlar kalıcı önbellektedir (`files/cozumleme.bin`); sonraki taramalarda yalnızca yeni dosyalar işlenir.
+2. **Ele:** Bulanık, karanlık ya da parlak kareler, kopyalar, ekran görüntüleri ve belgeler atılır.
+3. **Kişiler:** Yüzler kişilere gruplanır ve "Kişiler" bölümünde yüz resimleriyle listelenir.
+   - Dokun: kişiyi filme kat ya da çıkar. Basılı tut: ad ve doğum tarihi ver ya da "yabancı — gizle".
+   - Aynı çocuğun bebeklik ve sonraki yüzleri ayrı gruplandıysa ikisine **aynı adı ver**; tek kişi olarak birleşir.
+   - İlk açılışta aile tahmin edilir: birçok farklı günde tekrar tekrar görünen yüzler seçili gelir.
+   - **Filme yalnızca seçili kişilerin olduğu kareler girer.** Büyük yabancı yüzlerin çoğunlukta olduğu kareler elenir; arka plandaki küçük yüzler sayılmaz.
+     Ailenin olduğu günlerden birkaç kişisiz "ortam" karesi (pasta, manzara) az sayıda katılabilir (ayarlardan kapatılabilir).
+4. **Film türü:** Arşive ve seçili kişilere göre ~50 film türü üretilir. Malzemesi yetmeyen tür listelenmez.
+   - Genel: dönem dönem, yıl yıl, karışık, konu konu, en güzel 100 an, 1 dakikalık özet, hızlı klip, uzun sinematik versiyon, son 12 ay, ilk yıllarımız, geçmiş yıllarda bu ay, gülümseyen yüzler.
+   - Her adlı kişi için:
+     - "Elif'in hikâyesi": doğumdan bugüne, yaş yaş bölümler ("İlk günler", "İlk 3 ay", "2 yaşında"…)
+     - ilk yılı ay ay
+     - doğum günleri (her yaş günü bir bölüm)
+     - yıl yıl, gülüşleri, son bir yılı, 1 dakikalık klip, video kolajı
+   - Birlikte: hep birlikte, çocuklarımız büyüyor (yaşlarıyla), her ikili için "Elif ve Zeynep".
+   - Özel günler: doğum günleri ve kutlamalar, Ramazan ve Kurban bayramları (Hicri takvimle), yılbaşı, okul ve 23 Nisan, Anneler/Babalar Günü, düğünler.
+   - Mevsimler ve yerler: yaz tatilleri, deniz ve havuz, kar ve kış, bahar, sonbahar, doğa ve geziler, hayvan dostlar, oyun ve spor, sofralar.
+   - Yıl özetleri: her yıl için "2023 yılımız".
+   - **Video kolajları:** videolardan **5–6 saniyelik en güzel anlar** (seçili kişilerin göründüğü, yüzün büyük, gülümsediği, net örnek kareye göre).
+     Tüm aile için en çok 100 video, kişi başına, kahkahalar, son 12 ay, 1 dakikalık. Müzik baskındır; videoların sesi arkada kalır.
+5. **Seç:** Her kare netlik, pozlama, yüz, gülümseme ve seçili kişi sayısına göre puanlanır.
+   Seçim olaylara göre dengelidir: büyük bir olay filmi doldurmaz.
+6. **Yıllar:** İstemediğin yılları çıkarabilirsin.
+7. **Müzik:** Her bölümün havasına göre otomatik seçilir: neşeli, duygusal, huzurlu ya da nostaljik.
    Müzikler `tools/make_music.py` ile üretilmiş özgün bestelerdir (48 kHz, -15 LUFS); telif sorunu yoktur. İstersen kendi müziğini seç ya da müziksiz yap.
+
+## Yüz tanıma modeli
+- Model: dlib'in yüz tanıma ResNet'i. Ağırlıklar `@vladmandic/face-api` paketinden alındı (MIT; dlib modeli CC0).
+- `tools/facenet/convert.py` ağı TensorFlow'da yeniden kurar ve TFLite'a çevirir (`assets/models/facenet.tflite`, float16, 11 MB). Ağda 271 milyon çarpma-toplama vardır.
+- Doğrulama:
+  - Çıktı, face-api.js'nin tarayıcıdaki çıktısıyla aynıdır (en büyük fark 0.00001; float16 sürümde 0.0002).
+  - Hizalama: ML Kit'in 5 noktasından (gözler, burun tabanı, ağız köşeleri) dlib'in 150×150 çipine benzerlik dönüşümü kullanılır (`Align.kt`, `FaceNet.chip`).
+  - Gruplama, 22 kişinin 88 gerçek yüz imzasıyla test edilir (küçültülmüş, aynalanmış, karartılmış kopyalar).
+    Kesinlik ve duyarlılık %100'dür. Testin "farklı" saydığı iki yüzü algoritma birleştirdi; gözle bakınca aynı kadın oldukları görüldü.
+
+## Google Fotoğraflar
+- Telefona yedeklenmiş ya da indirilmiş öğeler galeridedir ve otomatik taranır.
+- Yalnızca bulutta duranlar için "Google Fotoğraflar'dan / buluttan ekle" düğmesi Android'in fotoğraf seçicisini açar. Bulut hesabı seçicide görünür.
+  Seçilenler kalıcı olarak eklenir; düğme tekrar tekrar kullanılabilir.
+- Google, Mart 2025'ten beri üçüncü taraf uygulamaların tüm Google Fotoğraflar kitaplığını kendiliğinden okumasına izin vermiyor. Bu yüzden tam otomatik bulut taraması mümkün değil.
+  Tüm bulut arşivi için: Google Fotoğraflar'da seçip "İndir" ya da Google Takeout ile indirip telefona aç. İnen her şey otomatik taranır.
 
 ## Video motoru (kendi motorumuz)
 Media3 Transformer bazı cihazlarda kodlayıcıya uygunsuz ayar gönderiyordu (High profil, Seviye 6, en yüksek çalışma hızı) ve
@@ -67,8 +95,13 @@ Media3 Transformer bazı cihazlarda kodlayıcıya uygunsuz ayar gönderiyordu (H
     - kare ve yazı tasarımı (gerçek Canvas)
     - gölgelendiricilerin derlenmesi (glslangValidator)
     - geçişlerin görüntüsü (aynı GLSL kodu tarayıcıda WebGL ile çizildi)
-  - Doğrulanamayanlar: MediaCodec ve EGL'nin telefondaki davranışı, video çözme ve döndürme, ML Kit'in cihazdaki çıktıları.
-- Yalnızca **telefonda bulunan** dosyalar taranır. Google Fotoğraflar'da yalnızca bulutta duran fotoğraflara erişilemez.
+  - Doğrulanamayanlar: MediaCodec ve EGL'nin telefondaki davranışı, video çözme ve döndürme, ML Kit'in cihazdaki çıktıları, TFLite'ın cihazdaki çalışması.
+- Yüz tanıma:
+  - Gerçek bir aile arşivinde denenmedi.
+  - Bebek yüzleri ve çok küçük, yandan ya da bulanık yüzler zor tanınır. Aynı çocuk yaşlara göre birden çok gruba ayrılabilir; aynı ad verilince birleşir.
+  - Kardeşler birbirine çok benziyorsa karışabilir.
+- İlk çözümleme büyük arşivde uzun sürer (binlerce fotoğrafta onlarca dakika). Sonuçlar saklanır.
+- Bulutta duran Google Fotoğraflar öğeleri yalnızca seçiciyle elle eklenebilir (Google'ın kısıtı).
 - Kategori ve etiket tespiti genel bir modelle yapılır; yanlış sınıflama olabilir.
 - Müzikler sentezlenmiştir. Beğenmezsen "Kendi müziğim"i seç.
 - HDR (10 bit) videolar ton eşlemesi yapılmadan çizilir; soluk görünebilir.

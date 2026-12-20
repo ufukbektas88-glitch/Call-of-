@@ -33,6 +33,10 @@ data class Item(
     val sourceUs: Long = 0,
     val hasAudio: Boolean = false,
     val ref: Int = -1,
+    /** Videolar: tercih edilen başlangıç (µs; kolajda "en iyi an"). -1 = otomatik (ortadan). */
+    val preferStartUs: Long = -1,
+    /** Videolar: bu öğe için en uzun süre (µs). 0 = [TimelineSpec.maxVideoSec]. */
+    val maxUs: Long = 0,
 )
 
 data class Shot(
@@ -107,6 +111,10 @@ data class TimelineSpec(
     val music: MusicMode = MusicMode.AUTO,
     val trackUs: Map<Mood, Long> = emptyMap(),
     val ownTrackUs: Long = 0,
+    /** Konuşmalı videolarda müziğin inme düzeyi (kolajda müzik baskın kalır). */
+    val duckLevel: Float = Timeline.DUCK_LEVEL,
+    /** Videoların kendi sesi (1 = tam). */
+    val videoLevel: Float = 1f,
 )
 
 data class Timeline(
@@ -116,6 +124,8 @@ data class Timeline(
     /** Her bölüm kartının kesme anı (YouTube bölümleri). */
     val chapterStartsUs: List<Long>,
     val dropped: Int,
+    val duckLevel: Float = DUCK_LEVEL,
+    val videoLevel: Float = 1f,
 ) {
     /** Konuşmalı videolar sırasında müziğin kısılma çarpanı (1 = tam ses). */
     fun duck(t: Long): Float {
@@ -125,7 +135,7 @@ data class Timeline(
             if (t < s.visStartUs - DUCK_RAMP_US || t > s.visEndUs + DUCK_RAMP_US) continue
             val w = min(Ramp.up(t, s.visStartUs - DUCK_RAMP_US, s.visStartUs + DUCK_RAMP_US / 2),
                 Ramp.down(t, s.visEndUs - DUCK_RAMP_US / 2, s.visEndUs + DUCK_RAMP_US))
-            g = min(g, 1f - (1f - DUCK_LEVEL) * w)
+            g = min(g, 1f - (1f - duckLevel) * w)
         }
         return g
     }
@@ -135,7 +145,7 @@ data class Timeline(
         val next = shots.getOrNull(s.index + 1)
         val inLen = max(s.transUs, MIN_AUDIO_RAMP_US)
         val outLen = max(next?.transUs ?: 0L, MIN_AUDIO_RAMP_US)
-        return Ramp.up(t, s.visStartUs, s.visStartUs + inLen) * Ramp.down(t, s.visEndUs - outLen, s.visEndUs)
+        return videoLevel * Ramp.up(t, s.visStartUs, s.visStartUs + inLen) * Ramp.down(t, s.visEndUs - outLen, s.visEndUs)
     }
 
     /** t anında ekranda olan çekim(ler): (a, b, ilerleme). b null ise geçiş yok. */
@@ -216,9 +226,13 @@ data class Timeline(
                 val visStart = cuts[i] - transUs[i] / 2
                 val nextT = if (i + 1 < placed.size) transUs[i + 1] else 0L
                 val visEnd = cuts[i] + p.slot + nextT / 2
-                val src = if (p.item.kind == ShotKind.VIDEO) {
-                    ((p.item.sourceUs - (visEnd - visStart)) / 2).coerceIn(0L, 1_000_000L)
-                } else 0L
+                val src = when {
+                    p.item.kind != ShotKind.VIDEO -> 0L
+                    // en iyi an kesmede görünsün: giriş geçişinin yarısı kadar önceden başla
+                    p.item.preferStartUs >= 0 -> (p.item.preferStartUs - transUs[i] / 2)
+                        .coerceAtMost(p.item.sourceUs - (visEnd - visStart)).coerceAtLeast(0L)
+                    else -> ((p.item.sourceUs - (visEnd - visStart)) / 2).coerceIn(0L, 1_000_000L)
+                }
                 Shot(i, p.item, cuts[i], p.slot, trans[i], transUs[i], visStart, visEnd, p.beat, src)
             }
 
@@ -229,7 +243,7 @@ data class Timeline(
                 MusicMode.NONE -> emptyList()
             }
             val chapterStarts = shots.filter { it.item.kind == ShotKind.CHAPTER }.map { it.cutUs }
-            return Timeline(shots, music, total, chapterStarts, dropped)
+            return Timeline(shots, music, total, chapterStarts, dropped, spec.duckLevel, spec.videoLevel)
         }
 
         enum class Rel { SAME_EVENT, NEW_EVENT, CHAPTER }
@@ -253,7 +267,10 @@ data class Timeline(
             ShotKind.INTRO -> bars(6_500_000L, 5_000_000L, beat)
             ShotKind.OUTRO -> bars(6_500_000L, 5_000_000L, beat)
             ShotKind.VIDEO -> {
-                val avail = min(it.sourceUs, spec.maxVideoSec * 1_000_000L) - 700_000L
+                val cap = if (it.maxUs > 0) it.maxUs else spec.maxVideoSec * 1_000_000L
+                val from = if (it.preferStartUs >= 0) it.preferStartUs.coerceIn(0L, it.sourceUs) else 0L
+                // tercih edilen an varsa kaynağın sonuna kadar olan kısım; geçişler için pay bırak
+                val avail = min(it.sourceUs - from, cap) - (if (it.preferStartUs >= 0) 300_000L else 700_000L)
                 val beats = floor(avail.toDouble() / beat).toLong()
                 if (beats * beat < 1_800_000L) null else beats * beat
             }

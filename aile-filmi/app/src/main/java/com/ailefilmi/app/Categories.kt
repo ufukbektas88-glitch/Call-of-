@@ -72,7 +72,7 @@ object Categories {
     private const val MIN_SCORE = 0.5f
 
     /** Testler için: tabloda geçen tüm etiketler (küçük harf). */
-    fun allMappedLabels(): Set<String> = TABLE.values.flatMap { it.keys }.toSet() + JUNK
+    fun allMappedLabels(): Set<String> = TABLE.values.flatMap { it.keys }.toSet() + JUNK + Tags.labels()
 
     fun isJunk(labels: Map<String, Float>): Boolean =
         labels.any { (k, v) -> k.lowercase() in JUNK && v >= JUNK_MIN_CONF }
@@ -108,5 +108,48 @@ object Categories {
             }
         }
         return if (best != null && bestScore >= MIN_SCORE) best else Category.DAILY
+    }
+}
+
+/** Şablonlar için ayrıntılı konu bitleri (ML Kit etiketlerinden). */
+object Tags {
+    const val CAKE = 1
+    const val PARTY = 2
+    const val SNOW = 4
+    const val BEACH = 8
+    const val POOL = 16
+    const val PET = 32
+    const val NATURE = 64
+    const val SCHOOL = 128
+    const val BABY = 256
+    const val FLOWER = 512
+    const val FOOD = 1024
+    const val PLAY = 2048
+    const val NEW_YEAR = 4096
+    const val WEDDING = 8192
+
+    private val TABLE: Map<String, Int> = mapOf(
+        "cake" to CAKE, "icing" to CAKE,
+        "party" to PARTY, "balloon" to PARTY, "sparkler" to PARTY, "fireworks" to NEW_YEAR, "christmas" to NEW_YEAR,
+        "santa claus" to NEW_YEAR,
+        "sled" to SNOW, "sledding" to SNOW, "skiing" to SNOW, "snowboarding" to SNOW, "ice" to SNOW,
+        "beach" to BEACH, "sand" to BEACH, "surfing" to BEACH, "surfboard" to BEACH,
+        "pool" to POOL, "swimming" to POOL, "swimwear" to POOL,
+        "dog" to PET, "cat" to PET, "pet" to PET, "horse" to PET, "bird" to PET,
+        "mountain" to NATURE, "forest" to NATURE, "lake" to NATURE, "waterfall" to NATURE, "river" to NATURE,
+        "school" to SCHOOL, "class" to SCHOOL, "graduation" to SCHOOL, "mortarboard" to SCHOOL,
+        "baby" to BABY,
+        "flower" to FLOWER, "petal" to FLOWER, "garden" to FLOWER,
+        "food" to FOOD, "meal" to FOOD, "cuisine" to FOOD,
+        "playground" to PLAY, "toy" to PLAY, "swing" to PLAY, "lego" to PLAY,
+        "bride" to WEDDING, "groom" to WEDDING, "marriage" to WEDDING, "veil" to WEDDING,
+    )
+
+    fun labels(): Set<String> = TABLE.keys
+
+    fun of(labels: Map<String, Float>, minConf: Float = 0.6f): Int {
+        var t = 0
+        for ((k, v) in labels) if (v >= minConf) t = t or (TABLE[k.lowercase()] ?: 0)
+        return t
     }
 }

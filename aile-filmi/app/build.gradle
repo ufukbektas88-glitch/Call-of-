@@ -10,8 +10,8 @@ android {
         // Android 10+: galeriye yazmak için depolama izni gerekmez.
         minSdk 29
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 4
+        versionName '4.0'
         ndk {
             // ML Kit yerel kütüphaneleri APK'nın çoğunu oluşturur; telefonlar için yalnızca ARM.
             // Emülatörde denemek için: ./gradlew assembleDebug -PwithX86=true
@@ -33,6 +33,10 @@ android {
     kotlinOptions {
         jvmTarget = '17'
     }
+    androidResources {
+        // TFLite modeli belleğe eşlenerek (mmap) açılır; sıkıştırılmamalı.
+        noCompress 'tflite'
+    }
     testOptions {
         unitTests.includeAndroidResources = true
     }
@@ -47,6 +51,8 @@ dependencies {
     // Cihaz üzerinde çalışan (bundled) modeller: internet gerekmez.
     implementation 'com.google.mlkit:image-labeling:17.0.9'
     implementation 'com.google.mlkit:face-detection:16.1.7'
+    // Yüz tanıma (kişi gruplama): dlib ResNet tabanlı 128 boyutlu yüz imzası, cihazda çalışır.
+    implementation 'org.tensorflow:tensorflow-lite:2.17.0'
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.13'

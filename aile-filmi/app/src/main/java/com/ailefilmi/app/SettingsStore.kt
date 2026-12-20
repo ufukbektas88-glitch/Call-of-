@@ -27,6 +27,8 @@ object SettingsStore {
             transitions = enumOf(p.getString("transitions", null), d.transitions),
             cinematic = p.getBoolean("cinematic", d.cinematic),
             letterbox = p.getBoolean("letterbox", d.letterbox),
+            template = p.getString("template", d.template) ?: d.template,
+            contextShots = p.getBoolean("context", d.contextShots),
         )
     }
 
@@ -42,6 +44,7 @@ object SettingsStore {
             .putStringSet("noYears", s.excludedYears.map { it.toString() }.toSet())
             .putString("transitions", s.transitions.name)
             .putBoolean("cinematic", s.cinematic).putBoolean("letterbox", s.letterbox)
+            .putString("template", s.template).putBoolean("context", s.contextShots)
             .apply()
     }
 

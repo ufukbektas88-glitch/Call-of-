@@ -22,6 +22,28 @@ enum class Category(val tr: String, val mood: Mood) {
     DAILY("Günlük hayattan anlar", Mood.DUYGUSAL),
 }
 
+/**
+ * Bir yüz. Kutu görüntüye göre 0..1; [px] imzanın çıkarıldığı görüntüde yüz genişliği (piksel, kalite
+ * ölçüsü). [emb] 128 boyutlu imza; yüz çok küçük ya da hizalanamadıysa null. [person] kişi gruplamasından
+ * sonra atanır (-1 = tanınmayan/yabancı).
+ */
+class Face(
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float,
+    val smile: Float,
+    val eyes: Float,
+    val px: Float,
+    val emb: FloatArray?,
+) {
+    @Volatile var person: Int = -1
+    val area get() = w * h
+}
+
+/** Videodan alınmış bir örnek kare: zamanı, yüzleri ve netliği. */
+class VideoSample(val tUs: Long, val faces: List<Face>, val sharp: Float)
+
 /** Seçilen ya da aday bir fotoğraf/video ve çözümlemesinden çıkan değerler. */
 data class Clip(
     val uri: String,
@@ -48,6 +70,17 @@ data class Clip(
     val event: Int = 0,
     /** Bu kare kendi olayının ilk karesi mi (tarih yazısı için). */
     val eventStart: Boolean = false,
+    /** Tüm yüzler (kimlik imzalarıyla). */
+    val faceList: List<Face> = emptyList(),
+    /** [Tags] bit maskesi (pasta, kar, deniz…). */
+    val tags: Int = 0,
+    /** Videolar: örnek kareler. */
+    val samples: List<VideoSample> = emptyList(),
+    /** Karede (videoda: herhangi bir örnekte) görünen kişiler. */
+    val persons: Set<Int> = emptySet(),
+    /** Videolar: kolajda kullanılacak başlangıç (µs, -1 = otomatik) ve en uzun süre (µs, 0 = ayar). */
+    val startUs: Long = -1,
+    val maxUs: Long = 0,
 )
 
 /** [yearCard]: bölüm kartında büyük yıl rakamı gösterilir ("Yıllara göre" düzen). */
@@ -56,6 +89,8 @@ data class Chapter(
     val clips: List<Clip>,
     val mood: Mood = Mood.DUYGUSAL,
     val yearCard: Boolean = false,
+    /** Kart alt yazısı (null = otomatik: kare sayısı ve yıllar). */
+    val subtitle: String? = null,
 )
 
 /** TIME: dönemlere göre, YEARS: her yıl bir bölüm, CATEGORY: konulara göre, MIXED: yıllar harmanlanır. */
@@ -90,12 +125,17 @@ data class Settings(
     val cinematic: Boolean = true,
     /** 2.39:1 sinema bantları. */
     val letterbox: Boolean = false,
+    /** Seçilen film şablonu ([Templates]). */
+    val template: String = "aile_donem",
+    /** Ailenin olduğu olaylardan kişisiz "ortam" kareleri (pasta, manzara) az sayıda katılsın. */
+    val contextShots: Boolean = true,
 ) {
     /** Yalnızca seçimi/planı etkileyen alanlar (görünüm ayarları değişince plan yenilenmez). */
     fun selection(): Settings = Settings().copy(
         targetCount = targetCount, layout = layout, includeVideos = includeVideos,
         excludeScreenshots = excludeScreenshots, includeMessaging = includeMessaging,
         enabledCategories = enabledCategories, excludedYears = excludedYears,
+        template = template, contextShots = contextShots,
     )
 }
 

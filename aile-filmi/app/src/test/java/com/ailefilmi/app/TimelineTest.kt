@@ -233,4 +233,29 @@ class TimelineTest {
         assertEquals(0.5f, Ramp.down(15, 10, 20), 1e-4f)
         assertEquals(1f, Ramp.up(10, 10, 10))
     }
+
+    @Test
+    fun montageVideosStartAtTheirBestMoment() {
+        val its = listOf(
+            Item(ShotKind.INTRO, 0, ref = 0),
+            Item(ShotKind.CHAPTER, 0, ref = 1),
+            Item(ShotKind.VIDEO, 0, 1, 30_000_000L, true, ref = 2, preferStartUs = 12_000_000L, maxUs = 6_000_000L),
+            Item(ShotKind.VIDEO, 0, 2, 30_000_000L, true, ref = 3, preferStartUs = 27_000_000L, maxUs = 6_000_000L),
+            Item(ShotKind.OUTRO, 0, ref = 4),
+        )
+        val tl = Timeline.build(its, TimelineSpec(listOf(Mood.NESELI), trackUs = tracks, duckLevel = 0.6f, videoLevel = 0.5f))
+        val v = tl.shots.filter { it.item.kind == ShotKind.VIDEO }
+        assertEquals(2, v.size)
+        // 6 sn sınırı: 108 bpm'de 10 vuruş (5.56 sn)
+        assertTrue(v[0].slotUs in 5_000_000L..6_000_000L)
+        // en iyi an kesmede görünür (giriş geçişinin yarısı kadar önce başlar)
+        assertEquals(12_000_000L - v[0].transUs / 2, v[0].srcStartUs)
+        // kaynağın sonuna 3 sn kala istenmiş: kalan kısım kadar kısa kesit, kaynak taşmaz
+        assertTrue(v[1].srcStartUs + v[1].visUs <= 30_000_000L)
+        assertTrue(v[1].slotUs <= 3_000_000L)
+        // müzik videolarda yalnızca 0.6'ya iner, video sesi yarıda
+        val mid = (v[0].visStartUs + v[0].visEndUs) / 2
+        assertEquals(0.6f, tl.duck(mid), 1e-3f)
+        assertEquals(0.5f, tl.videoGain(v[0], mid), 1e-3f)
+    }
 }

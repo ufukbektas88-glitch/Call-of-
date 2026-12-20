@@ -84,7 +84,7 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         try {
             val c = Canvas(out)
-            val src = bg?.let { Bitmaps.decode(ctx, Uri.parse(it.uri), max(w, h) / 2) }
+            val src = bg?.let { Bitmaps.forClip(ctx, it, max(w, h) / 2) }
             if (src != null) {
                 val b = blurredBackdrop(src, strong = true)
                 c.drawBitmap(b, 0f, 0f, null)
@@ -229,7 +229,7 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
     fun cover(title: String, subtitle: String, bg: Clip?): Bitmap {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
-        val src = bg?.let { Bitmaps.decode(ctx, Uri.parse(it.uri), max(w, h)) }
+        val src = bg?.let { Bitmaps.forClip(ctx, it, max(w, h)) }
         if (src != null) {
             drawCover(c, src, bg.faceX, bg.faceY)
             src.recycle()

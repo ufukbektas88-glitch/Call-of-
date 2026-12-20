@@ -34,9 +34,14 @@ data class Stats(
     val yearCounts: Map<Int, Int> = emptyMap(),
     /** Kısa olduğu için filme giremeyen video sayısı. */
     val droppedVideos: Int = 0,
+    /** Seçili kişilerin olmadığı ya da yabancıların çoğunlukta olduğu için elenen kare sayısı. */
+    val strangers: Int = 0,
+    /** Bulunan yüz ve kişi sayıları. */
+    val faces: Int = 0,
+    val people: Int = 0,
 )
 
-data class Plan(val settings: Settings, val chapters: List<Chapter>, val stats: Stats, val totalMs: Long)
+data class Plan(val settings: Settings, val chapters: List<Chapter>, val stats: Stats, val totalMs: Long, val production: Production? = null)
 
 data class RenderResult(
     val video: Uri?,
@@ -62,6 +67,15 @@ object JobState {
     @Volatile var pipeline: Pipeline? = null
     /** Son hatanın raporu (Download/AileFilmi). */
     @Volatile var report: Uri? = null
+    /** Arşivde tanınan kişiler (ekranda seçim için) ve yüz küçük resimleri. */
+    @Volatile var people: List<People.Person> = emptyList()
+    @Volatile var faceThumbs: Map<Int, java.io.File> = emptyMap()
+    /** Kullanılabilir film şablonları. */
+    @Volatile var templates: List<FilmTemplate> = emptyList()
+    /** Yüz tanıma çalışamıyorsa nedeni. */
+    @Volatile var faceNote: String? = null
+    /** Bir sonraki taramada arşiv baştan okunsun (eklenen dosya vb.). */
+    @Volatile var forceRescan = false
 
     val working get() = phase == Phase.SCANNING || phase == Phase.RENDERING
 }
@@ -77,9 +91,13 @@ class Pipeline(context: Context) {
 
     @Volatile private var cancelled = false
     private var pool: List<Clip>? = null
-    private var poolKey: Triple<Boolean, Boolean, Boolean>? = null
+    private var poolKey: List<Any>? = null
     private var poolStats = intArrayOf(0, 0, 0, 0) // found, unreadable, blurry, duplicates
-    private val deepMemo = ConcurrentHashMap<String, Clip>()
+    private val cache = AnalysisCache(File(ctx.filesDir, "cozumleme.bin"))
+    private var cacheLoaded = false
+    private var clusters: List<People.Cluster> = emptyList()
+    private val clusterOf = java.util.IdentityHashMap<Face, Int>()
+    private var assign: Map<Int, Int> = emptyMap()
     private var transformer: Transformer? = null
 
     private fun check() {
@@ -99,11 +117,14 @@ class Pipeline(context: Context) {
         JobState.result = null
         Thread {
             try {
-                val key = Triple(s.excludeScreenshots, s.includeMessaging, s.includeVideos)
-                if (pool == null || key != poolKey) {
+                val picked = Picked.uris(ctx).size
+                val key = listOf(s.excludeScreenshots, s.includeMessaging, s.includeVideos, picked)
+                if (pool == null || key != poolKey || JobState.forceRescan) {
+                    JobState.forceRescan = false
                     buildPool(s)
                     poolKey = key
                 }
+                resolvePeople()
                 plan(s)
                 JobState.phase = JobState.Phase.READY
             } catch (e: Cancelled) {
@@ -119,35 +140,81 @@ class Pipeline(context: Context) {
         }.start()
     }
 
-    /** Tüm galeriyi bir kez tarar; hızlı ölçümleri çıkarır, bulanık/kopyaları eler. */
+    /**
+     * Tüm arşivi (galeri + seçiciyle eklenenler) çözümler: netlik, kopya, etiketler, yüzler ve yüz
+     * imzaları. Sonuçlar kalıcı önbellektedir; yalnızca yeni dosyalar işlenir. Sonra kişiler gruplanır.
+     */
     private fun buildPool(s: Settings) {
         status("Galeri taranıyor…")
-        val assets = Library.scan(ctx, s) { cancelled }
+        if (!cacheLoaded) {
+            cache.load()
+            cacheLoaded = true
+        }
+        val assets = Library.scan(ctx, s) { cancelled } + Picked.assets(ctx).filter { s.includeVideos || !it.isVideo }
         check()
         if (assets.isEmpty()) {
             throw UserError("Galeride uygun fotoğraf bulunamadı. Fotoğraflara erişim izni verdiğinden emin ol (Ekran görüntüleri ve mesajlaşma klasörleri varsayılan olarak dışarıda tutulur).")
         }
-        val photos = assets.filter { !it.isVideo }
-        val videos = assets.filter { it.isVideo }
+        if (analyzer.faceNet == null) JobState.faceNote = "Yüz tanıma bu cihazda başlatılamadı (${FaceNet.loadError}). Kişi seçimi olmadan devam edilir."
+        else JobState.faceNote = null
+
+        // yüz tanımasız çözümlenenler, model çalışınca yeniden çözümlensin
+        val suffix = if (analyzer.faceNet == null) "|yuzsuz" else ""
+        val keys = assets.map { cache.key(it.uri.toString(), it.modifiedMs) + suffix }
+        val todo = assets.indices.filter { cache[keys[it]] == null }
         val done = AtomicInteger()
+        val started = System.currentTimeMillis()
         val ex = Executors.newFixedThreadPool(3)
-        val clips = ArrayList<Clip>(assets.size)
-        var unreadable = 0
         try {
-            val futures = photos.map { a ->
-                ex.submit(Callable { if (cancelled) null else analyzer.cheap(a).also { done.incrementAndGet() } })
+            val futures = todo.map { i ->
+                ex.submit(Callable {
+                    if (cancelled) return@Callable null
+                    val a = assets[i]
+                    val c = try {
+                        if (a.isVideo) analyzer.video(a) else analyzer.photo(a)
+                    } catch (e: Throwable) {
+                        null
+                    }
+                    if (c != null) cache.put(keys[i], c)
+                    done.incrementAndGet()
+                    c
+                })
             }
-            futures.forEachIndexed { i, f ->
+            futures.forEachIndexed { k, f ->
                 check()
-                val c = f.get()
-                if (c == null) unreadable++ else clips += c
-                if (i % 20 == 0) status("Fotoğraflar inceleniyor: ${i + 1} / ${photos.size}", (i * 100L / photos.size).toInt())
+                f.get()
+                if (k % 10 == 0) {
+                    val n = done.get()
+                    val el = System.currentTimeMillis() - started
+                    val eta = if (n > 20) (el.toDouble() / n * (todo.size - n) / 60000).toInt() else -1
+                    status(
+                        "Arşiv çözümleniyor (yüzler tanınıyor): $n / ${todo.size}" +
+                            (if (eta > 0) " · ~$eta dk kaldı" else "") +
+                            "\nİlk tarama uzun sürer; sonraki açılışlarda yalnızca yeni dosyalar işlenir.",
+                        (n * 90L / todo.size.coerceAtLeast(1)).toInt(),
+                    )
+                    cache.saveIfDirty()
+                }
             }
         } finally {
             ex.shutdownNow()
+            try {
+                cache.save()
+            } catch (_: Exception) {
+            }
         }
-        videos.forEach { clips += analyzer.video(it) }
+        cache.retain(keys.toSet())
+        try {
+            cache.save()
+        } catch (_: Exception) {
+        }
 
+        val clips = ArrayList<Clip>(assets.size)
+        var unreadable = 0
+        for (i in assets.indices) {
+            val c = cache[keys[i]]
+            if (c == null) unreadable++ else clips += c.copy(durationMs = if (c.isVideo && c.durationMs <= 0) assets[i].durationMs else c.durationMs)
+        }
         var blurry = 0
         val usable = clips.filter { c ->
             if (c.isVideo) return@filter true
@@ -156,71 +223,161 @@ class Pipeline(context: Context) {
             !bad
         }
         val (kept, dups) = Chapters.dedupe(Selector.chrono(usable))
-        pool = Selector.assignEvents(kept)
+        val events = Selector.assignEvents(kept)
+        pool = events
         poolStats = intArrayOf(assets.size, unreadable, blurry, dups)
+
+        // kişiler
+        status("Kişiler gruplanıyor…", 92)
+        val refs = ArrayList<People.FaceRef>()
+        events.forEachIndexed { idx, c ->
+            if (c.isVideo) c.samples.forEach { smp -> smp.faces.forEach { refs += People.FaceRef(it, idx, c.timeMs, c.event, smp.tUs) } }
+            else c.faceList.forEach { refs += People.FaceRef(it, idx, c.timeMs, c.event) }
+        }
+        clusters = People.cluster(refs)
+        clusterOf.clear()
+        for (cl in clusters) for (r in cl.faces) clusterOf[r.face] = cl.index
+        status("Yüz resimleri hazırlanıyor…", 96)
+        JobState.faceThumbs = emptyMap()
+        thumbsByCluster = clusters.take(80).mapNotNull { cl -> faceThumb(cl.best, events)?.let { cl.index to it } }.toMap()
     }
 
-    /** Havuzdan hedef sayıda en iyi kareyi seçer, bölümlere ve müziğe böler. Yeniden çağrılabilir (ML sonuçları önbellekte). */
+    private var thumbsByCluster: Map<Int, File> = emptyMap()
+
+    /** Kayıtlı kişilerle eşleştirir ve ekrandaki kişi listesini günceller. */
+    private fun resolvePeople() {
+        val known = PeopleStore.load(ctx)
+        val events = pool?.map { it.event }?.toSet()?.size ?: 0
+        val (people, a) = People.resolve(clusters, known, events)
+        assign = a
+        JobState.people = people
+        JobState.faceThumbs = people.mapNotNull { p -> p.clusters.maxByOrNull { it.count }?.let { thumbsByCluster[it.index] }?.let { p.id to it } }.toMap()
+        // İlk açılışta otomatik tahmin edilen aile kaydedilsin (sonraki taramalarda aynı kişiler seçili kalsın)
+        if (known.isEmpty() && people.any { it.selected }) {
+            var list = known
+            for (p in people.filter { it.selected }) list = People.update(list, p)
+            PeopleStore.save(ctx, list)
+            val (again, a2) = People.resolve(clusters, list, events)
+            assign = a2
+            JobState.people = again
+            JobState.faceThumbs = again.mapNotNull { p -> p.clusters.maxByOrNull { it.count }?.let { thumbsByCluster[it.index] }?.let { p.id to it } }.toMap()
+        }
+    }
+
+    /** Yüzün kare küçük resmi (files/yuzler). */
+    private fun faceThumb(r: People.FaceRef, events: List<Clip>): File? {
+        val c = events.getOrNull(r.clip) ?: return null
+        val dir = File(ctx.filesDir, "yuzler").also { it.mkdirs() }
+        val f = r.face
+        val name = "y" + Integer.toHexString((c.uri + r.tUs + f.x + f.y).hashCode()) + ".jpg"
+        val out = File(dir, name)
+        if (out.exists()) return out
+        val bmp = try {
+            if (c.isVideo) {
+                val m = MediaMetadataRetriever()
+                try {
+                    m.setDataSource(ctx, Uri.parse(c.uri))
+                    m.getScaledFrameAtTime(r.tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 960, 960)
+                } finally {
+                    m.release()
+                }
+            } else Bitmaps.decode(ctx, Uri.parse(c.uri), 900)
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        try {
+            val cx = (f.x + f.w / 2) * bmp.width
+            val cy = (f.y + f.h / 2) * bmp.height
+            val side = (maxOf(f.w * bmp.width, f.h * bmp.height) * 1.6f).coerceAtMost(minOf(bmp.width, bmp.height).toFloat())
+            val x0 = (cx - side / 2).toInt().coerceIn(0, (bmp.width - side).toInt().coerceAtLeast(0))
+            val y0 = (cy - side / 2).toInt().coerceIn(0, (bmp.height - side).toInt().coerceAtLeast(0))
+            val crop = android.graphics.Bitmap.createBitmap(bmp, x0, y0, side.toInt().coerceAtLeast(1), side.toInt().coerceAtLeast(1))
+            val small = android.graphics.Bitmap.createScaledBitmap(crop, 220, 220, true)
+            out.outputStream().use { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }
+            if (small !== crop) small.recycle()
+            if (crop !== bmp) crop.recycle()
+            return out
+        } catch (e: Exception) {
+            return null
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    /** Seçili kişilere ve şablona göre plan. Hızlıdır (ML yok); kişi/şablon değişince yeniden çağrılır. */
     private fun plan(s: Settings) {
         check()
         val all = pool ?: throw UserError("Önce galeri taranmalı.")
         val yearCounts = all.filter { !it.isVideo && it.timeMs >= 0 }.groupingBy { yearOf(it.timeMs) }.eachCount().toSortedMap()
         val inYears = { c: Clip -> c.timeMs < 0 || yearOf(c.timeMs) !in s.excludedYears }
-        val photos = all.filter { !it.isVideo && inYears(it) }.map { it.copy(score = Selector.quality(it)) }
-        val videos = all.filter { it.isVideo && inYears(it) }
-        if (photos.isEmpty()) {
+
+        // kişiler: seçili kişilerin yüzlerini işaretle
+        val people = JobState.people
+        val selected = people.filter { it.selected }.map { it.id }.toSet()
+        val recognition = clusters.isNotEmpty() && selected.isNotEmpty()
+        for (c in all) {
+            Family.mark(c.faceList, { clusterOf[it] ?: -1 }, assign, selected)
+            for (smp in c.samples) Family.mark(smp.faces, { clusterOf[it] ?: -1 }, assign, selected)
+        }
+        val withPersons = all.map { c -> c.copy(persons = Family.persons(c)) }
+
+        val photos0 = withPersons.filter { !it.isVideo && inYears(it) && !it.junk && it.category in s.enabledCategories }
+            .map { it.copy(score = Selector.quality(it) + 4.0 * it.persons.size) }
+        val videos0 = withPersons.filter { it.isVideo && inYears(it) }
+        if (photos0.isEmpty() && videos0.isEmpty()) {
             throw UserError(
                 if (s.excludedYears.isNotEmpty()) "Seçili yıllarda uygun fotoğraf yok. Yıllar bölümünden en az bir yılı işaretle."
                 else "Seçilebilir fotoğraf kalmadı (hepsi bulanık, kopya ya da küçük).",
             )
         }
-
-        val target0 = Selector.resolveTarget(s.targetCount, photos.size)
-        val m = minOf(photos.size, maxOf(400, target0 * 3))
-        val pre = Selector.pick(photos, m)
-
-        val total = pre.size
-        val done = AtomicInteger()
-        val ex = Executors.newFixedThreadPool(2)
-        val deepClips = ArrayList<Clip>(total)
-        try {
-            val futures = pre.map { c ->
-                ex.submit(Callable {
-                    if (cancelled) c else deepMemo.computeIfAbsent(c.uri) { analyzer.deep(c) }.copy(event = c.event, timeMs = c.timeMs)
-                        .also { done.incrementAndGet() }
-                })
-            }
-            futures.forEachIndexed { i, f ->
-                check()
-                deepClips += f.get()
-                if (i % 5 == 0) status("Yüzler, gülümsemeler ve kategoriler inceleniyor: ${i + 1} / $total", (i * 100L / total).toInt())
-            }
-        } finally {
-            ex.shutdownNow()
+        val photos: List<Clip>
+        val videos: List<Clip>
+        var strangers = 0
+        if (recognition) {
+            val fam = photos0.filter { Family.photoOk(it) }
+            strangers = photos0.size - fam.size
+            val famEvents = fam.groupingBy { it.event }.eachCount()
+            val ctxShots = if (s.contextShots) Family.context(photos0.filter { it.faces == 0 }, famEvents, fam.size) else emptyList()
+            photos = fam + ctxShots
+            videos = videos0.filter { Family.videoOk(it) }
+        } else {
+            photos = photos0
+            videos = videos0
         }
+        val names = people.filter { it.selected }.map { PersonInfo(it.id, it.name, it.birthMs) }
+        val input = TemplateInput(Selector.chrono(photos), Selector.chrono(videos), names, s.targetCount, s.includeVideos)
+        status("Film türleri hazırlanıyor…")
+        val catalog = Templates.catalog(input)
+        JobState.templates = catalog
+        val chosen = catalog.firstOrNull { it.id == s.template } ?: catalog.firstOrNull()
+            ?: throw UserError(if (recognition) "Seçtiğin kişilerin olduğu yeterli kare bulunamadı. Kişiler bölümünden başka kişileri de seç." else "Uygun kare bulunamadı.")
+        val prod = Templates.build(chosen.id, input)
+            ?: throw UserError("\"${chosen.title}\" için yeterli kare bulunamadı; başka bir film türü seç.")
+        val chapters = prod.chapters
+        val ps = applyProduction(s, prod)
 
-        status("En iyi kareler seçiliyor…")
-        val scored = deepClips.map { it.copy(score = Selector.quality(it)) }
-        val junk = scored.count { it.junk }
-        val eligible = scored.filter { !it.junk && it.category in s.enabledCategories }
-        if (eligible.isEmpty()) throw UserError("Seçili kategorilerde uygun fotoğraf bulunamadı. Ayarlardan kategorileri genişlet.")
-        val target = Selector.resolveTarget(s.targetCount, eligible.size)
-        val chosenPhotos = Selector.pick(eligible, target)
-        val chosenVideos = if (s.includeVideos) Selector.pickVideos(videos, chosenPhotos.size) else emptyList()
-        val selected = Selector.markEventStarts(Selector.chrono(chosenPhotos + chosenVideos))
-        val chapters = Selector.buildChapters(s.layout, selected)
-
-        val estimate = Timeline.build(items(chapters) { false }.map { it.first }, timelineSpec(s, chapters, Mood.values().associateWith { 220_000_000L }, 220_000_000L))
+        val estimate = Timeline.build(items(chapters) { false }.map { it.first }, timelineSpec(ps, chapters, Mood.values().associateWith { 220_000_000L }, 220_000_000L, prod.montage))
         val totalMs = estimate.totalUs / 1000
+        val chosenClips = chapters.flatMap { it.clips }
         val stats = Stats(
             found = poolStats[0], unreadable = poolStats[1], blurry = poolStats[2], duplicates = poolStats[3],
-            junk = junk, selectedPhotos = chosenPhotos.size, selectedVideos = chosenVideos.size,
-            byCategory = chosenPhotos.groupingBy { it.category }.eachCount(), eligible = eligible.size,
-            yearCounts = yearCounts, droppedVideos = estimate.dropped,
+            junk = all.count { it.junk }, selectedPhotos = chosenClips.count { !it.isVideo }, selectedVideos = chosenClips.count { it.isVideo },
+            byCategory = chosenClips.filter { !it.isVideo }.groupingBy { it.category }.eachCount(), eligible = photos.size,
+            yearCounts = yearCounts, droppedVideos = estimate.dropped, strangers = strangers,
+            faces = clusters.sumOf { it.count }, people = people.size,
         )
-        JobState.plan = Plan(s, chapters, stats, totalMs)
+        JobState.plan = Plan(ps.copy(template = chosen.id), chapters, stats, totalMs, prod)
         status("Plan hazır.")
     }
+
+    /** Şablonun ayar üzerine yazmaları. */
+    private fun applyProduction(s: Settings, p: Production): Settings = s.copy(
+        layout = p.layout,
+        photoSec = p.photoSec ?: s.photoSec,
+        maxVideoSec = p.maxVideoSec ?: s.maxVideoSec,
+        transitions = p.transitions ?: s.transitions,
+        title = if (s.title.isBlank() || s.title == Settings().title) p.filmTitle else s.title,
+    )
 
     // ================================================================== film
 
@@ -285,7 +442,7 @@ class Pipeline(context: Context) {
         chapters.forEachIndexed { ci, ch ->
             add(Item(ShotKind.CHAPTER, ci), Source.Card(ci, ch))
             for (c in ch.clips) {
-                if (c.isVideo) add(Item(ShotKind.VIDEO, ci, c.event, c.durationMs * 1000, hasAudio(c)), Source.Media(c))
+                if (c.isVideo) add(Item(ShotKind.VIDEO, ci, c.event, c.durationMs * 1000, hasAudio(c), preferStartUs = c.startUs, maxUs = c.maxUs), Source.Media(c))
                 else add(Item(ShotKind.PHOTO, ci, c.event), Source.Media(c))
             }
         }
@@ -293,7 +450,7 @@ class Pipeline(context: Context) {
         return out
     }
 
-    private fun timelineSpec(s: Settings, chapters: List<Chapter>, trackUs: Map<Mood, Long>, ownUs: Long) = TimelineSpec(
+    private fun timelineSpec(s: Settings, chapters: List<Chapter>, trackUs: Map<Mood, Long>, ownUs: Long, montage: Boolean) = TimelineSpec(
         chapterMoods = chapters.map { it.mood },
         chapterYearCard = chapters.map { it.yearCard },
         photoSec = s.photoSec,
@@ -302,12 +459,17 @@ class Pipeline(context: Context) {
         music = if (s.music == MusicMode.OWN && s.ownMusicUri.isEmpty()) MusicMode.NONE else s.music,
         trackUs = trackUs,
         ownTrackUs = ownUs,
+        // video kolajında müzik baskın, videoların sesi arkada
+        duckLevel = if (montage) 0.6f else Timeline.DUCK_LEVEL,
+        videoLevel = if (montage) 0.55f else 1f,
     )
 
     private fun renderFilm() {
         val plan = JobState.plan ?: throw UserError("Önce plan hazırlanmalı.")
-        // Seçim plandan; görünüm (başlık, müzik, geçiş, çözünürlük…) güncel ayarlardan
-        val s = JobState.settings.copy(layout = plan.settings.layout)
+        // Seçim ve şablonun ayarları plandan; görünüm (müzik, renk, çözünürlük…) güncel ayarlardan
+        val cur = JobState.settings
+        val s = (plan.production?.let { applyProduction(cur, it) } ?: cur.copy(layout = plan.settings.layout))
+        val montage = plan.production?.montage == true
         val h = s.height
         val w = h * 16 / 9
         attempts.clear()
@@ -337,13 +499,13 @@ class Pipeline(context: Context) {
         // 2) arka planlar ve kapak
         check()
         status("Bölüm kartları hazırlanıyor…", 34)
-        fun best(ch: Chapter) = ch.clips.filter { !it.isVideo }.maxByOrNull { it.score }
+        fun best(ch: Chapter) = ch.clips.filter { !it.isVideo }.maxByOrNull { it.score } ?: ch.clips.maxByOrNull { it.score }
         val allPhotos = chapters.flatMap { it.clips }.filter { !it.isVideo }
         val allVideos = chapters.flatMap { it.clips }.filter { it.isVideo }
-        val range = allPhotos.filter { it.timeMs >= 0 }.let {
+        val range = (allPhotos + allVideos).filter { it.timeMs >= 0 }.let {
             if (it.isEmpty()) "" else Chapters.title(it.minOf { c -> c.timeMs }, it.maxOf { c -> c.timeMs })
         }
-        val hero = allPhotos.maxByOrNull { it.score }
+        val hero = allPhotos.maxByOrNull { it.score } ?: allVideos.maxByOrNull { it.score }
         val introBg = r.introBackground(hero)
         val cardBgs = chapters.mapIndexed { i, ch -> r.chapterBackground("b$i", best(ch)) }
         val outroBg = r.outroBackground()
@@ -371,7 +533,7 @@ class Pipeline(context: Context) {
 
         // 4) zaman çizelgesi
         val pairs = items(chapters) { audioOf[it.uri] == true }
-        val tl = Timeline.build(pairs.map { it.first }, timelineSpec(s, chapters, trackUs, ownUs))
+        val tl = Timeline.build(pairs.map { it.first }, timelineSpec(s, chapters, trackUs, ownUs, montage))
         val marks = ArrayList<Mark>()
         marks += Mark("Giriş", 0)
         tl.shots.filter { it.item.kind == ShotKind.CHAPTER }.forEach { marks += Mark(chapters[it.item.chapter].title, it.cutUs / 1000) }
@@ -511,6 +673,7 @@ class Pipeline(context: Context) {
 
     private fun chapterSubtitle(ch: Chapter, layout: Layout): String {
         val n = "${ch.clips.size} anı"
+        ch.subtitle?.let { return "$it · $n" }
         if (ch.yearCard || layout == Layout.TIME) return n
         val known = ch.clips.filter { it.timeMs >= 0 }
         if (known.isEmpty()) return n
