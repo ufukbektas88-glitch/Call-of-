@@ -153,4 +153,30 @@ class SelectorTest {
         assertTrue(plan.size >= 2)
         assertTrue(plan.all { it.duck })    // birleşen koşuda video varsa hepsi kısık
     }
+
+    @Test
+    fun oldYearsKeepTheirShareAgainstSharperNewPhotos() {
+        val tz = java.util.TimeZone.getTimeZone("UTC")
+        fun at(y: Int, i: Int) = java.util.Calendar.getInstance(tz).apply { clear(); set(y, 0, 1); add(java.util.Calendar.DAY_OF_YEAR, i * 3) }.timeInMillis
+        // 2016-2018: az ve düşük puanlı (eski telefon); 2023-2025: çok ve yüksek puanlı
+        val old = (2016..2018).flatMap { y -> (0 until 120).map { i -> Clip("o$y-$i", false, at(y, i), score = 20.0 + i % 7, event = y * 1000 + i / 4) } }
+        val new = (2023..2025).flatMap { y -> (0 until 1500).map { i -> Clip("n$y-$i", false, at(y, i % 120) + i, score = 60.0 + i % 11, event = y * 1000 + i / 10) } }
+        val out = Selector.pick(old + new, 200, tz)
+        assertEquals(200, out.size)
+        val perYear = out.groupingBy { java.util.Calendar.getInstance(tz).apply { timeInMillis = it.timeMs }.get(java.util.Calendar.YEAR) }.eachCount()
+        for (y in 2016..2018) assertTrue("$y: ${perYear[y]}", (perYear[y] ?: 0) >= 15)
+        for (y in 2023..2025) assertTrue((perYear[y] ?: 0) > (perYear[2016] ?: 0))
+    }
+
+    @Test
+    fun videosAreSpreadOverYears() {
+        val tz = java.util.TimeZone.getTimeZone("UTC")
+        fun at(y: Int, i: Int) = java.util.Calendar.getInstance(tz).apply { clear(); set(y, 0, 1); add(java.util.Calendar.DAY_OF_YEAR, i * 5) }.timeInMillis
+        // 2012-2025, her yıl 40 video; hepsi aynı uygunlukta (eski sürüm hepsini ilk yıldan alıyordu)
+        val vids = (2012..2025).flatMap { y -> (0 until 40).map { i -> Clip("v$y-$i", true, at(y, i), durationMs = 12_000, event = y * 100 + i) } }
+        val out = Selector.pickVideos(vids, 200, tz)
+        val perYear = out.groupingBy { java.util.Calendar.getInstance(tz).apply { timeInMillis = it.timeMs }.get(java.util.Calendar.YEAR) }.eachCount()
+        assertEquals("$perYear", 14, perYear.size)
+        assertTrue("$perYear", perYear.values.max() - perYear.values.min() <= 1)
+    }
 }

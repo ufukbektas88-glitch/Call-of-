@@ -68,6 +68,8 @@ class MainActivity : ComponentActivity() {
     private var shownHero: Any? = null
     private var shownNotice: String? = null
     private var tplGroup: TplGroup? = null
+    private var tplQuery: String = ""
+    private var tplSearch: EditText? = null
     private var lookFor: Any? = null
     private val sample by lazy { sampleScene(dp(78)) }
     private var pendingAction: String? = null
@@ -79,6 +81,7 @@ class MainActivity : ComponentActivity() {
         if (action != null && hasMediaAccess()) {
             start(action)
         } else if (action != null) {
+            JobState.autoRender = false
             statusText.text = "Galeriye erişim izni verilmedi. İzin olmadan fotoğraflarını tarayamam."
         }
     }
@@ -219,7 +222,10 @@ class MainActivity : ComponentActivity() {
 
         secondaryRow.removeAllViews()
         when (phase) {
-            JobState.Phase.IDLE -> setPrimary("Arşivimi tara  ✦") { ensureAccessThen(FilmService.ACTION_SCAN) }
+            JobState.Phase.IDLE -> {
+                setPrimary("Arşivimi tara  ✦") { ensureAccessThen(FilmService.ACTION_SCAN) }
+                secondary("✦ Sihirli film: tara ve kendisi yapsın") { magic() }
+            }
             JobState.Phase.ERROR -> {
                 if (plan != null) {
                     setPrimary("Filmi tekrar oluştur") { ensureAccessThen(FilmService.ACTION_RENDER) }
@@ -228,13 +234,23 @@ class MainActivity : ComponentActivity() {
                 if (JobState.report != null) secondary("Hata raporunu paylaş") { shareReport() }
                 secondary("Ayrıntı") { showText("Durum", JobState.message) }
             }
-            JobState.Phase.SCANNING, JobState.Phase.RENDERING -> setPrimary("İptal", ghost = true) { start(FilmService.ACTION_CANCEL) }
+            JobState.Phase.SCANNING, JobState.Phase.RENDERING -> {
+                setPrimary("İptal", ghost = true) { JobState.autoRender = false; start(FilmService.ACTION_CANCEL) }
+                if (phase == JobState.Phase.SCANNING && JobState.analysing && !JobState.stopAnalysis) {
+                    secondary("Eldekilerle devam ▸") {
+                        JobState.stopAnalysis = true
+                        statusText.text = "Çözümlenenlerle plan yapılıyor; kalan dosyalar sonraki taramada sürer."
+                    }
+                }
+                if (JobState.autoRender) secondaryRow.addView(text("✦ Sihirli film: plan bitince film kendiliğinden oluşturulacak", 11.5f, color = Ui.MUTED))
+            }
             JobState.Phase.READY -> {
                 if (stale) {
                     setPrimary("Planı yenile") { ensureAccessThen(FilmService.ACTION_SCAN) }
                     secondary("Eski planla oluştur") { ensureAccessThen(FilmService.ACTION_RENDER) }
                 } else {
                     setPrimary("Filmi oluştur  ▶") { ensureAccessThen(FilmService.ACTION_RENDER) }
+                    secondary("✦ Sihirli film") { magic() }
                     secondary("Planı yenile") { ensureAccessThen(FilmService.ACTION_SCAN) }
                 }
             }
@@ -325,7 +341,15 @@ class MainActivity : ComponentActivity() {
             notes += Triple("Videolara izin verilmemiş", "Video kolajları ve videolu filmler için videolara da izin ver.", listOf("Ayarları aç" to { openAppSettings() }))
         }
         JobState.faceNote?.let { notes += Triple("Yüz tanıma", it, emptyList()) }
-        missingYearsHint()?.let { notes += Triple("Bazı yıllar eksik görünüyor", it, listOf("Buluttan ekle" to { pickFromCloud() })) }
+        val findings = JobState.diagnosis?.findings().orEmpty()
+        if (findings.isNotEmpty()) {
+            val more = if (findings.size > 3) "\n… ve ${findings.size - 3} bulgu daha (raporda)" else ""
+            notes += Triple(
+                "Arşiv taraması: dikkat edilecekler",
+                findings.take(3).joinToString("\n") { "• $it" } + more,
+                listOf("Arşiv raporu" to { archiveReport() }, "Buluttan ekle" to { pickFromCloud() }),
+            )
+        } else missingYearsHint()?.let { notes += Triple("Bazı yıllar eksik görünüyor", it, listOf("Buluttan ekle" to { pickFromCloud() })) }
         val key = notes.joinToString("|") { it.first + it.second }
         if (key == shownNotice) return
         shownNotice = key
@@ -555,12 +579,33 @@ class MainActivity : ComponentActivity() {
         val list = JobState.templates
         if (shownTemplates?.first === list && shownTemplates?.second == s.template && shownTemplates?.third == tplGroup) return
         shownTemplates = Triple(list, s.template, tplGroup)
+        // arama kutusu yeniden kurulmaz (klavye kapanmasın); yalnızca altındaki kartlar
+        val search = tplSearch ?: EditText(this).apply {
+            hint = "🔍  Film türü ara: doğum günü, 2016, deniz, Elif…"
+            setHintTextColor(Ui.MUTED)
+            setTextColor(Ui.TEXT)
+            textSize = 14f
+            isSingleLine = true
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = Ui.rounded(Ui.SURFACE2, dp(14).toFloat())
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(e: android.text.Editable?) {
+                    tplQuery = e?.toString().orEmpty().trim()
+                    shownTemplates = null
+                    refreshTemplates()
+                }
+                override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+                override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            })
+        }.also { tplSearch = it }
+        (search.parent as? ViewGroup)?.removeView(search)
         templatesBox.removeAllViews()
         if (list.isEmpty()) {
             templatesBox.addView(emptyHint("Tarama bitince arşivine ve seçtiğin kişilere göre onlarca film türü burada kapaklarıyla çıkar: \"Elif'in hikâyesi\", \"Doğum günleri\", \"Bayramlar\", \"Yaz tatilleri\", \"2023 özeti\", 5-6 saniyelik video kolajları…"))
             return
         }
         val current = list.firstOrNull { it.id == s.template }?.id ?: list.first().id
+        templatesBox.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         chips.addView(chip(this, "Tümü · ${list.size}", tplGroup == null, ::dp) { tplGroup = null; shownTemplates = null })
         for (g in TplGroup.values()) {
@@ -569,7 +614,10 @@ class MainActivity : ComponentActivity() {
             chips.addView(chip(this, "${g.tr.substringBefore(" (")} · $n", tplGroup == g, ::dp) { tplGroup = g; shownTemplates = null })
         }
         templatesBox.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
-        val items = list.filter { tplGroup == null || it.group == tplGroup }
+        val tr = java.util.Locale("tr")
+        val q = tplQuery.lowercase(tr)
+        val items = list.filter { (tplGroup == null || it.group == tplGroup) && (q.isEmpty() || "${it.title} ${it.desc}".lowercase(tr).contains(q)) }
+        if (items.isEmpty()) templatesBox.addView(emptyHint("\"$tplQuery\" ile eşleşen film türü yok."))
         // seçili olan en üstte
         val ordered = items.sortedByDescending { it.id == current }
         var row: LinearLayout? = null
@@ -640,6 +688,14 @@ class MainActivity : ComponentActivity() {
         val lr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (l in Look.values()) lr.addView(lookTile(l, hero), LinearLayout.LayoutParams(dp(84), -2).apply { rightMargin = dp(8) })
         lookBox.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(lr) })
+
+        sub(lookBox, "Yazı stili")
+        chipRow(lookBox, TitleStyle.values().map { it.tr to it }, s.titleStyle) { update(s.copy(titleStyle = it)) }
+        lookBox.addView(text("Başlıklar, bölüm kartları, kapak ve alt yazılar bu stille yazılır.", 11.5f, color = Ui.MUTED))
+
+        sub(lookBox, "Film süresi")
+        chipRow(lookBox, listOf("Otomatik" to 0, "1 dk" to 1, "3 dk" to 3, "5 dk" to 5, "10 dk" to 10, "20 dk" to 20, "30 dk" to 30), s.minutes) { update(s.copy(minutes = it)) }
+        lookBox.addView(text("Süre seçilirse fotoğraf sayısı ona göre ayarlanır; yıllar yine eşit pay alır.", 11.5f, color = Ui.MUTED))
 
         sub(lookBox, "Geçişler")
         chipRow(lookBox, listOf("Zarif" to TransitionStyle.ELEGANT, "Dinamik" to TransitionStyle.DYNAMIC, "Klasik" to TransitionStyle.CLASSIC), s.transitions) { update(s.copy(transitions = it)) }
@@ -792,6 +848,13 @@ class MainActivity : ComponentActivity() {
             planBox.addView(r)
         }
 
+        JobState.diagnosis?.let { d ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+            row.addView(chip(this, "📋 Arşiv raporu: hangi yıl neden eksik?", true, ::dp) { archiveReport() })
+            planBox.addView(row)
+            if (d.pending > 0) planBox.addView(text("${fmt(d.pending)} dosya henüz çözümlenmedi; \"Planı yenile\" kaldığı yerden sürdürür.", 11.5f, color = Ui.WARN))
+        }
+
         sub(planBox, "Neler elendi")
         planBox.addView(text(
             buildString {
@@ -896,6 +959,49 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
             type = "video/mp4"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }, "Filmi paylaş"))
+    }
+
+    /** Yapay zekâ seçsin: en uygun film türü + önerilen görünüm, plan bitince film kendiliğinden oluşur. */
+    private fun magic() {
+        val sel = JobState.people.filter { it.selected && !it.hidden }.map { PersonInfo(it.id, it.name, it.birthMs) }
+        val years = JobState.plan?.stats?.scannedYears?.count { it.value >= 20 } ?: 0
+        val t = Templates.magic(JobState.templates, sel, years)
+        update(s.copy(
+            template = t?.id ?: s.template,
+            look = if (s.look == Look.NATURAL) Look.CINEMATIC else s.look,
+            transitions = TransitionStyle.ELEGANT,
+            minutes = 0,
+            excludedYears = emptySet(),
+        ))
+        shownTemplates = null
+        rebuildLook()
+        JobState.autoRender = true
+        statusText.text = if (t != null) "✦ Yapay zekâ seçti: ${t.title}. Plan yenilenip film oluşturulacak." else "✦ Arşiv taranıyor; bitince film kendiliğinden oluşturulacak."
+        ensureAccessThen(FilmService.ACTION_SCAN)
+    }
+
+    private fun archiveReport() {
+        val d = JobState.diagnosis ?: return showText("Arşiv raporu", "Önce arşivi tarat.")
+        val body = d.text()
+        AlertDialog.Builder(this).setTitle("Arşiv raporu")
+            .setMessage(body)
+            .setPositiveButton("Tamam", null)
+            .setNeutralButton("Kaydet ve paylaş") { _, _ ->
+                try {
+                    val name = "aile-filmi-arsiv-raporu-${System.currentTimeMillis() / 1000}.txt"
+                    val uri = Store.save(this, Store.downloads(), name, "text/plain", "Download/AileFilmi") { it.write(body.toByteArray()) }
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, body)
+                        if (uri != null) { putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                        putExtra(Intent.EXTRA_SUBJECT, "Aile Filmi arşiv raporu")
+                    }, "Arşiv raporunu paylaş"))
+                    statusText.text = "Rapor kaydedildi: İndirilenler/AileFilmi/$name"
+                } catch (e: Exception) {
+                    statusText.text = "Rapor kaydedilemedi: ${e.message}"
+                }
+            }
+            .show()
     }
 
     private fun shareReport() {

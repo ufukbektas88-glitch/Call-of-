@@ -87,7 +87,48 @@ object Selector {
      * değeri [Config.EVENT_DECAY] kadar düşer, böylece büyük bir olay (düğün gibi) tüm filmi doldurmaz
      * ama küçük olaylar da atlanmaz. Sonuç zamana göre sıralıdır. Puan = [Clip.score].
      */
-    fun pick(clips: List<Clip>, target: Int): List<Clip> {
+    fun pick(clips: List<Clip>, target: Int, tz: TimeZone = TimeZone.getDefault()): List<Clip> {
+        if (target >= clips.size) return chrono(clips)
+        if (target <= 0) return emptyList()
+        val quotas = yearQuotas(clips, target, tz) ?: return pickEvents(clips, target)
+        val byYear = clips.groupBy { yearKey(it, tz) }
+        return chrono(quotas.flatMap { (y, q) -> pickEvents(byYear.getValue(y), q) })
+    }
+
+    private fun yearKey(c: Clip, tz: TimeZone): Int =
+        if (c.timeMs < 0) -1 else Calendar.getInstance(tz).apply { timeInMillis = c.timeMs }.get(Calendar.YEAR)
+
+    /**
+     * Yıl dengesi: her yıl, kare sayısının 0.4. kuvveti oranında pay alır (en az birkaç kare). Böylece
+     * eski telefonların daha düşük çözünürlüklü/daha az net fotoğrafları, yeni yılların yüksek
+     * puanlı kareleri karşısında filmden düşmez; kalite karşılaştırması yıl içinde yapılır.
+     * Tek yıl varsa null.
+     */
+    fun yearQuotas(clips: List<Clip>, target: Int, tz: TimeZone = TimeZone.getDefault()): Map<Int, Int>? {
+        val counts = clips.groupingBy { yearKey(it, tz) }.eachCount()
+        if (counts.size <= 1) return null
+        val weight = counts.mapValues { (y, n) -> Math.pow(n.toDouble(), 0.4) * (if (y < 0) 0.5 else 1.0) }
+        val total = weight.values.sum()
+        val q = HashMap<Int, Int>()
+        val floor = if (target >= counts.size * 4) 3 else 1
+        for ((y, n) in counts) q[y] = min(n, max(floor, (target * weight.getValue(y) / total).toInt()))
+        // kalan payı ağırlığa göre dağıt; fazla verildiyse büyüklerden geri al
+        var sum = q.values.sum()
+        while (sum < target) {
+            val y = counts.keys.filter { q.getValue(it) < counts.getValue(it) }
+                .maxByOrNull { weight.getValue(it) / (q.getValue(it) + 1) } ?: break
+            q[y] = q.getValue(y) + 1
+            sum++
+        }
+        while (sum > target) {
+            val y = q.keys.filter { q.getValue(it) > 1 }.maxByOrNull { q.getValue(it) } ?: break
+            q[y] = q.getValue(y) - 1
+            sum--
+        }
+        return q.filterValues { it > 0 }.toSortedMap()
+    }
+
+    private fun pickEvents(clips: List<Clip>, target: Int): List<Clip> {
         if (target >= clips.size) return chrono(clips)
         if (target <= 0) return emptyList()
         val lists = clips.groupBy { it.event }.map { (_, v) -> v.sortedByDescending { it.score } }
@@ -110,17 +151,20 @@ object Selector {
     }
 
     /** Videolar: olay başına en çok bir tane, 4–30 sn arası tercih edilir, toplam sınırlı. */
-    fun pickVideos(videos: List<Clip>, photoCount: Int): List<Clip> {
+    fun pickVideos(videos: List<Clip>, photoCount: Int, tz: TimeZone = TimeZone.getDefault()): List<Clip> {
         val limit = max(5, (photoCount * Config.VIDEO_MAX_RATIO).toInt())
-        val best = videos.filter { it.durationMs >= 2000 }
+        val cands = videos.filter { it.durationMs >= 2000 }
             .groupBy { it.event }
             .map { (_, v) -> v.maxByOrNull { videoFit(it) }!! }
-            .sortedByDescending { videoFit(it) }
-            .take(limit)
-        return chrono(best)
+        if (cands.size <= limit) return chrono(cands)
+        // fotoğraflar gibi videolar da yıllara dengeli dağılır (hepsi tek yıldan gelmesin)
+        val quotas = yearQuotas(cands, limit, tz) ?: return chrono(cands.sortedByDescending { videoFit(it) }.take(limit))
+        val byYear = cands.groupBy { yearKey(it, tz) }
+        return chrono(quotas.flatMap { (y, q) -> byYear.getValue(y).sortedByDescending { videoFit(it) }.take(q) })
     }
 
-    private fun videoFit(c: Clip) = -abs(ln(c.durationMs / 12_000.0))
+    /** Süresi ~12 sn'ye yakın, içinde seçili kişiler olan videolar öne çıkar. */
+    private fun videoFit(c: Clip) = -abs(ln(c.durationMs / 12_000.0)) + 0.25 * min(c.persons.size, 3)
 
     fun chrono(clips: List<Clip>): List<Clip> {
         val known = clips.filter { it.timeMs >= 0 }.sortedBy { it.timeMs }

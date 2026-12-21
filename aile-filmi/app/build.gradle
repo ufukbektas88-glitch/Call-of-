@@ -10,8 +10,8 @@ android {
         // Android 10+: galeriye yazmak için depolama izni gerekmez.
         minSdk 29
         targetSdk 34
-        versionCode 5
-        versionName '5.0'
+        versionCode 6
+        versionName '6.0'
         ndk {
             // ML Kit yerel kütüphaneleri APK'nın çoğunu oluşturur; telefonlar için yalnızca ARM.
             // Emülatörde denemek için: ./gradlew assembleDebug -PwithX86=true

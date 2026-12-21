@@ -155,4 +155,17 @@ class RendererTest {
             assertEquals(fw, cover.width)
         }
     }
+
+    /** Her yazı stili tüm kartları çizebilmeli. */
+    @Test
+    fun everyTitleStyleRenders() {
+        for (st in TitleStyle.values()) {
+            val r = Renderer(ctx, 1280, 720, File(out, "ts_${st.name}"), st)
+            val land = solid("ts_${st.name}", 1600, 1000, Color.rgb(120, 140, 200))
+            r.bake(r.chapterBackground("y", land), listOf(r.titleLayer("Yaz tatilleri", "Deniz · 42 anı", false)), "bolum.jpg")
+            r.bake(r.introBackground(land), listOf(r.coverTitleLayer("Ailemizin Hikâyesi", "2012 – 2026")), "acilis.jpg")
+            r.bake(r.outroBackground(), listOf(r.outroLayer("Devam edecek…", "Ailemiz")), "kapanis.jpg")
+            assertEquals(1280, r.cover("Ailemizin Hikâyesi", "2012 – 2026", land).width)
+        }
+    }
 }

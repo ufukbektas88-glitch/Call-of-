@@ -78,6 +78,17 @@ class TemplatesTest {
     }
 
     @Test
+    fun magicPicksSensibleFilm() {
+        val inp = archive()
+        val cat = Templates.catalog(inp)
+        assertEquals("p1_hikaye", Templates.magic(cat, listOf(elif), 9)?.id)
+        assertEquals("cocuklar", Templates.magic(cat, listOf(elif, zeynep), 9)?.id)
+        assertEquals("aile_yil", Templates.magic(cat, emptyList(), 9)?.id)
+        assertEquals("aile_donem", Templates.magic(cat, emptyList(), 1)?.id)
+        assertEquals(null, Templates.magic(emptyList(), emptyList(), 1))
+    }
+
+    @Test
     fun everyTemplateBuilds() {
         val inp = archive()
         for (t in Templates.catalog(inp)) {

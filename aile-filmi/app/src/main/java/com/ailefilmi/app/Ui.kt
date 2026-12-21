@@ -102,6 +102,21 @@ object Ui {
             Look.MONO -> {
                 m.setSaturation(0f); m.postConcat(contrast(1.15f))
             }
+            Look.WARM -> {
+                m.setSaturation(1.12f); m.postConcat(scale(1.08f, 1.01f, 0.84f, 6f))
+            }
+            Look.COOL -> {
+                m.postConcat(contrast(1.05f)); m.postConcat(scale(0.92f, 1f, 1.1f))
+            }
+            Look.PASTEL -> {
+                m.setSaturation(0.85f); m.postConcat(contrast(0.8f)); m.postConcat(scale(1f, 1f, 1f, 30f))
+            }
+            Look.DRAMA -> {
+                m.setSaturation(0.8f); m.postConcat(contrast(1.35f))
+            }
+            Look.FILM -> {
+                m.setSaturation(0.95f); m.postConcat(contrast(1.12f)); m.postConcat(scale(1.05f, 1.01f, 0.9f, 4f))
+            }
         }
         return ColorMatrixColorFilter(m)
     }

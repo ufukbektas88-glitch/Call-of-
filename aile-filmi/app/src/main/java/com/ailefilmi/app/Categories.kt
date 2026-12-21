@@ -147,6 +147,27 @@ object Tags {
 
     fun labels(): Set<String> = TABLE.keys
 
+    private val NAMES = linkedMapOf(
+        WEDDING to "Düğün", CAKE to "Doğum günü", NEW_YEAR to "Yılbaşı", PARTY to "Kutlama", BEACH to "Deniz",
+        POOL to "Havuz", SNOW to "Kar", SCHOOL to "Okul", BABY to "Bebeklik", PLAY to "Oyun", PET to "Can dostlarımız",
+        NATURE to "Doğa", FLOWER to "Çiçekler", FOOD to "Sofra",
+    )
+
+    /**
+     * Yapay zekâ sahne özeti: kümede en az [share] oranında görülen etiketlerden en fazla iki tanesi
+     * ("Deniz · Doğum günü"). Etiket yoksa null.
+     */
+    fun describe(tags: List<Int>, share: Float = 0.2f, max: Int = 2): String? {
+        if (tags.isEmpty()) return null
+        val need = maxOf(2, (tags.size * share).toInt())
+        val hits = NAMES.keys.map { bit -> bit to tags.count { it and bit != 0 } }
+            .filter { it.second >= need }
+            .sortedByDescending { it.second }
+            .take(max)
+        if (hits.isEmpty()) return null
+        return hits.joinToString(" · ") { NAMES.getValue(it.first) }
+    }
+
     fun of(labels: Map<String, Float>, minConf: Float = 0.6f): Int {
         var t = 0
         for ((k, v) in labels) if (v >= minConf) t = t or (TABLE[k.lowercase()] ?: 0)

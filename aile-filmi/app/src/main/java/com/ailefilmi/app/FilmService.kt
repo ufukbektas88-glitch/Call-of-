@@ -51,7 +51,12 @@ class FilmService : Service() {
             if (JobState.working) {
                 getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(JobState.message, JobState.progress))
                 handler.postDelayed(this, 1500)
+            } else if (JobState.autoRender && JobState.phase == JobState.Phase.READY) {
+                JobState.autoRender = false
+                (JobState.pipeline ?: Pipeline(this@FilmService).also { JobState.pipeline = it }).render()
+                handler.postDelayed(this, 1500)
             } else {
+                JobState.autoRender = false
                 finishUp()
             }
         }

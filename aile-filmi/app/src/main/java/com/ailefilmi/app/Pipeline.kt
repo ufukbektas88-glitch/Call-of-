@@ -80,6 +80,13 @@ object JobState {
     @Volatile var faceNote: String? = null
     /** Bir sonraki taramada arşiv baştan okunsun (eklenen dosya vb.). */
     @Volatile var forceRescan = false
+    /** Yüz/etiket çözümlemesi sürüyor; kullanıcı "eldekilerle devam" diyebilir. */
+    @Volatile var analysing = false
+    @Volatile var stopAnalysis = false
+    /** "Sihirli film": plan hazır olunca filmi kendiliğinden oluştur. */
+    @Volatile var autoRender = false
+    /** Son planın arşiv raporu. */
+    @Volatile var diagnosis: Diagnosis? = null
 
     val working get() = phase == Phase.SCANNING || phase == Phase.RENDERING
 }
@@ -106,6 +113,30 @@ class Pipeline(context: Context) {
     private val socialUris = HashSet<String>()
     /** Çözümlenen tüm fotoğrafların yıllara dağılımı (bulanık/kopya dahil; tanı için). */
     private var scannedYears: Map<Int, Int> = emptyMap()
+    /** Taramanın yıl yıl raporu; plan aşaması bunun kopyasına eklenir. */
+    private var scanDiag: Diagnosis? = null
+
+    private var usableCache: Pair<List<Clip>, Set<Clip>>? = null
+    private fun usableSet(usable: List<Clip>): Set<Clip> {
+        usableCache?.let { if (it.first === usable) return it.second }
+        val set = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Clip, Boolean>()).apply { addAll(usable) }
+        usableCache = usable to set
+        return set
+    }
+
+    /** Dizinleri yıllara göre sırayla dağıtır (her yıldan birer). */
+    private fun interleaveByYear(idx: List<Int>, timeOf: (Int) -> Long): List<Int> {
+        val cal = java.util.Calendar.getInstance()
+        val groups = idx.groupBy { i -> timeOf(i).let { t -> if (t < 0) -1 else cal.apply { timeInMillis = t }.get(java.util.Calendar.YEAR) } }
+            .toSortedMap().values.map { it.toMutableList() }
+        val out = ArrayList<Int>(idx.size)
+        var k = 0
+        while (out.size < idx.size) {
+            for (g in groups) if (k < g.size) out += g[k]
+            k++
+        }
+        return out
+    }
     private var transformer: Transformer? = null
 
     private fun check() {
@@ -158,7 +189,14 @@ class Pipeline(context: Context) {
             cache.load()
             cacheLoaded = true
         }
-        val assets = Library.scan(ctx, s) { cancelled } + Picked.assets(ctx).filter { s.includeVideos || !it.isVideo }
+        val diag = Diagnosis()
+        val picked = Picked.assets(ctx).filter { s.includeVideos || !it.isVideo }
+        val assets = Library.scan(ctx, s, { cancelled }, diag) + picked
+        for (a in picked) if (!a.isVideo) {
+            val t = Dates.resolve(a.takenMs, a.modifiedMs, a.name)
+            diag.add(t, Diagnosis.Stage.FOUND)
+            diag.folder(a.bucket, t, false)
+        }
         check()
         if (assets.isEmpty()) {
             throw UserError("Galeride uygun fotoğraf bulunamadı. Fotoğraflara erişim izni verdiğinden emin ol (Ekran görüntüleri ve mesajlaşma klasörleri varsayılan olarak dışarıda tutulur).")
@@ -169,7 +207,13 @@ class Pipeline(context: Context) {
         // yüz tanımasız çözümlenenler, model çalışınca yeniden çözümlensin
         val suffix = if (analyzer.faceNet == null) "|yuzsuz" else ""
         val keys = assets.map { cache.key(it.uri.toString(), it.modifiedMs) + suffix }
-        val todo = assets.indices.filter { cache[keys[it]] == null }
+        // Yıllar arasında sırayla (2016, 2017, … 2025, 2016, …): tarama yarıda kalsa da her yıldan kare olsun
+        val todo = interleaveByYear(assets.indices.filter { cache[keys[it]] == null }) { i ->
+            val a = assets[i]
+            Dates.resolve(a.takenMs, a.modifiedMs, a.name)
+        }
+        JobState.analysing = true
+        JobState.stopAnalysis = false
         val done = AtomicInteger()
         val started = System.currentTimeMillis()
         val ex = Executors.newFixedThreadPool(3)
@@ -188,17 +232,22 @@ class Pipeline(context: Context) {
                     c
                 })
             }
-            futures.forEachIndexed { k, f ->
+            for ((k, f) in futures.withIndex()) {
                 check()
+                if (JobState.stopAnalysis) break
                 f.get()
                 if (k % 10 == 0) {
                     val n = done.get()
                     val el = System.currentTimeMillis() - started
                     val eta = if (n > 20) (el.toDouble() / n * (todo.size - n) / 60000).toInt() else -1
+                    val etaText = when {
+                        eta >= 90 -> " · ~${eta / 60} sa ${eta % 60} dk kaldı"
+                        eta > 0 -> " · ~$eta dk kaldı"
+                        else -> ""
+                    }
                     status(
-                        "Arşiv çözümleniyor (yüzler tanınıyor): $n / ${todo.size}" +
-                            (if (eta > 0) " · ~$eta dk kaldı" else "") +
-                            "\nİlk tarama uzun sürer; sonraki açılışlarda yalnızca yeni dosyalar işlenir.",
+                        "Yapay zekâ arşivi çözümlüyor (yüzler, gülümseme, netlik, konu): $n / ${todo.size}$etaText" +
+                            "\nYıllar sırayla işleniyor; istediğin an \"Eldekilerle devam\" diyebilirsin. Kalanlar sonraki taramada sürer.",
                         (n * 90L / todo.size.coerceAtLeast(1)).toInt(),
                     )
                     cache.saveIfDirty()
@@ -206,11 +255,15 @@ class Pipeline(context: Context) {
             }
         } finally {
             ex.shutdownNow()
+            JobState.analysing = false
             try {
                 cache.save()
             } catch (_: Exception) {
             }
         }
+        val stoppedEarly = JobState.stopAnalysis
+        JobState.stopAnalysis = false
+        if (stoppedEarly) JobState.forceRescan = true // bir sonraki taramada kalanlardan sürsün
         cache.retain(keys.toSet())
         try {
             cache.save()
@@ -220,13 +273,15 @@ class Pipeline(context: Context) {
         val clips = ArrayList<Clip>(assets.size)
         socialUris.clear()
         var unreadable = 0
+        var pendingCount = 0
         for (i in assets.indices) {
             val c = cache[keys[i]]
+            val a = assets[i]
             if (c == null) {
-                unreadable++
+                if (stoppedEarly) pendingCount++ else unreadable++
+                if (!a.isVideo) diag.add(Dates.resolve(a.takenMs, a.modifiedMs, a.name), Diagnosis.Stage.UNREADABLE)
                 continue
             }
-            val a = assets[i]
             // eski önbellek kayıtlarında da dosya adındaki tarih düzeltmesi geçerli olsun
             val t = Dates.resolve(c.timeMs, a.modifiedMs, a.name)
             clips += c.copy(
@@ -243,7 +298,13 @@ class Pipeline(context: Context) {
             if (bad) blurry++
             !bad
         }
+        for (c in clips) if (!c.isVideo && c !in usableSet(usable)) diag.add(c.timeMs, Diagnosis.Stage.BLURRY)
         val (kept, dups) = Chapters.dedupe(Selector.chrono(usable))
+        val keptUris = kept.mapTo(HashSet()) { it.uri }
+        for (c in usable) if (!c.isVideo && c.uri !in keptUris) diag.add(c.timeMs, Diagnosis.Stage.DUPLICATE)
+        diag.analysed = clips.size
+        diag.pending = pendingCount
+        scanDiag = diag
         val events = Selector.assignEvents(kept)
         pool = events
         poolStats = intArrayOf(assets.size, unreadable, blurry, dups)
@@ -365,8 +426,25 @@ class Pipeline(context: Context) {
             photos = photos0
             videos = videos0
         }
+        // arşiv raporu: her fotoğrafın plan aşamasında nerede kaldığı
+        val diag = scanDiag?.forPlan()
+        if (diag != null) {
+            for (c in all) if (!c.isVideo) {
+                val stage = when {
+                    c.junk -> Diagnosis.Stage.JUNK
+                    c.category !in s.enabledCategories -> Diagnosis.Stage.CATEGORY
+                    !inYears(c) -> Diagnosis.Stage.YEAR_OFF
+                    recognition && !Family.photoOk(c) -> Diagnosis.Stage.NO_FAMILY
+                    else -> Diagnosis.Stage.FAMILY
+                }
+                diag.add(c.timeMs, stage)
+            }
+            if (!recognition) diag.note = if (clusters.isEmpty()) "Yüz tanıma sonucu yok: kişi filtresi uygulanmadı." else "Kişi seçilmedi: kişi filtresi uygulanmadı."
+        }
         val names = people.filter { it.selected }.map { PersonInfo(it.id, it.name, it.birthMs) }
-        val input = TemplateInput(Selector.chrono(photos), Selector.chrono(videos), names, s.targetCount, s.includeVideos)
+        // süre hedefi: dakika → fotoğraf sayısı (videolar ve kartlar için pay bırakılır)
+        val target = if (s.minutes > 0) maxOf(8, (s.minutes * 60 * 0.78 / s.photoSec).toInt()) else s.targetCount
+        val input = TemplateInput(Selector.chrono(photos), Selector.chrono(videos), names, target, s.includeVideos)
         status("Film türleri hazırlanıyor…")
         val catalog = Templates.catalog(input)
         JobState.templates = catalog
@@ -391,6 +469,10 @@ class Pipeline(context: Context) {
                 .filter { it.timeMs >= 0 }.groupingBy { yearOf(it.timeMs) }.eachCount().toSortedMap(),
             chosenYears = chosenClips.filter { it.timeMs >= 0 }.groupingBy { yearOf(it.timeMs) }.eachCount().toSortedMap(),
         )
+        if (diag != null) {
+            for (c in chosenClips) if (!c.isVideo) diag.add(c.timeMs, Diagnosis.Stage.CHOSEN)
+            JobState.diagnosis = diag
+        }
         JobState.plan = Plan(ps.copy(template = chosen.id), chapters, stats, totalMs, prod)
         status("Plan hazır.")
     }
@@ -498,7 +580,7 @@ class Pipeline(context: Context) {
         val (w, h) = s.format.size(s.height)
         attempts.clear()
         val dir = File(ctx.cacheDir, "frames").also { it.deleteRecursively(); it.mkdirs() }
-        val r = Renderer(ctx, w, h, dir)
+        val r = Renderer(ctx, w, h, dir, s.titleStyle)
 
         // 1) fotoğraf kareleri (yazısız; yazılar ayrı katman olarak canlandırılır)
         val photos = plan.chapters.flatMap { it.clips }.filter { !it.isVideo }
@@ -534,7 +616,7 @@ class Pipeline(context: Context) {
         val cardBgs = chapters.mapIndexed { i, ch -> r.chapterBackground("b$i", best(ch)) }
         val outroBg = r.outroBackground()
         val (cvW, cvH) = s.format.size(720)
-        val coverBmp = Renderer(ctx, cvW, cvH, dir).cover(s.title, range, hero)
+        val coverBmp = Renderer(ctx, cvW, cvH, dir, s.titleStyle).cover(s.title, range, hero)
         coverFile = File(dir, "kapak.jpg").also { f -> f.outputStream().use { coverBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) } }
         coverBmp.recycle()
 
@@ -697,7 +779,8 @@ class Pipeline(context: Context) {
     }
 
     private fun chapterSubtitle(ch: Chapter, layout: Layout): String {
-        val n = "${ch.clips.size} anı"
+        val ai = Tags.describe(ch.clips.map { it.tags })
+        val n = if (ai != null) "$ai · ${ch.clips.size} anı" else "${ch.clips.size} anı"
         ch.subtitle?.let { return "$it · $n" }
         if (ch.yearCard || layout == Layout.TIME) return n
         val known = ch.clips.filter { it.timeMs >= 0 }

@@ -28,6 +28,8 @@ object SettingsStore {
             // eski sürümlerdeki "sinematik" onay kutusu → görünüm
             look = enumOf(p.getString("look", null), if (p.getBoolean("cinematic", true)) Look.CINEMATIC else Look.NATURAL),
             format = enumOf(p.getString("format", null), d.format),
+            titleStyle = enumOf(p.getString("titleStyle", null), d.titleStyle),
+            minutes = p.getInt("minutes", d.minutes),
             letterbox = p.getBoolean("letterbox", d.letterbox),
             template = p.getString("template", d.template) ?: d.template,
             contextShots = p.getBoolean("context", d.contextShots),
@@ -45,7 +47,7 @@ object SettingsStore {
             .putStringSet("cats", s.enabledCategories.map { it.name }.toSet())
             .putStringSet("noYears", s.excludedYears.map { it.toString() }.toSet())
             .putString("transitions", s.transitions.name)
-            .putString("look", s.look.name).putString("format", s.format.name).putBoolean("letterbox", s.letterbox)
+            .putString("look", s.look.name).putString("format", s.format.name).putString("titleStyle", s.titleStyle.name).putInt("minutes", s.minutes).putBoolean("letterbox", s.letterbox)
             .putString("template", s.template).putBoolean("context", s.contextShots)
             .apply()
     }

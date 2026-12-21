@@ -18,7 +18,7 @@ enum class TplGroup(val tr: String) {
     BIRLIKTE("Birlikte"),
     OZEL("Özel günler"),
     MEVSIM("Mevsimler ve yerler"),
-    YIL("Yıl özetleri"),
+    YIL("Yıllar ve aylar"),
     VIDEO("Video kolajları (kısa kesitler)"),
 }
 
@@ -92,6 +92,19 @@ object Templates {
             val ok = if (d.videoOnly) vs.size >= MIN_VIDEOS else ps.size >= d.minPhotos
             if (ok) FilmTemplate(d.id, d.group, d.title, d.desc, ps.size, vs.size, coverOf(if (d.videoOnly) vs else ps, used)) else null
         }
+    }
+
+    /**
+     * "Sihirli film": katalogdan en uygun filmi seçer.
+     * Tek kişi seçiliyse onun hikâyesi; birden çok çocuk varsa "Çocuklarımız büyüyor";
+     * arşiv 3+ yıla yayılıyorsa her yılın eşit pay aldığı "Yıl yıl ailemiz"; yoksa dönem dönem aile filmi.
+     */
+    fun magic(list: List<FilmTemplate>, selected: List<PersonInfo>, years: Int): FilmTemplate? {
+        fun id(x: String) = list.firstOrNull { it.id == x && it.photos >= 20 }
+        if (selected.size == 1) id("p${selected[0].id}_hikaye")?.let { return it }
+        if (selected.count { it.birthMs >= 0 } >= 2) id("cocuklar")?.let { return it }
+        if (years >= 3) id("aile_yil")?.let { return it }
+        return id("aile_donem") ?: list.filter { it.group == TplGroup.GENEL }.maxByOrNull { it.photos } ?: list.firstOrNull()
     }
 
     /** Kapak: en iyi karelerden, başka kartlarda kullanılmamış olanı (kartlar birbirine benzemesin). */
@@ -353,13 +366,81 @@ object Templates {
 
         // ---------------------------------------------------------- yıl özetleri
         val years = inp.photos.filter { it.timeMs >= 0 }.groupingBy { yearOf(it.timeMs, tz) }.eachCount()
-            .filter { it.value >= 20 }.keys.sortedDescending().take(15)
+            .filter { it.value >= 20 }.keys.sortedDescending()
         for (y in years) {
             val inYear = { c: Clip -> c.timeMs >= 0 && yearOf(c.timeMs, tz) == y }
             out += Def("yil$y", TplGroup.YIL, "$y yılımız", "O yılın en güzel anları, dönem dönem", inYear, inYear) { p, v, d ->
                 val pick = Selector.pick(p, target(inp, p.size, 150))
                 val vids = videosFor(inp, v, pick.size)
                 Production(tpl(d, pick, vids), "$y Yılımız", byTime(Selector.chrono(pick + vids), tz), Layout.TIME)
+            }
+        }
+
+        // her yıldan en iyiler (eski yıllar eşit söz hakkıyla)
+        if (years.size >= 3) {
+            out += Def("her_yildan", TplGroup.YIL, "Her yıldan en güzel 12 an", "${years.last()}–${years.first()}: her yıl eşit pay, eskiler de", { c -> c.timeMs >= 0 }, minPhotos = 30) { p, _, d ->
+                val pick = p.groupBy { yearOf(it.timeMs, tz) }.toSortedMap().flatMap { (_, l) -> Selector.pick(l, 12) }
+                Production(tpl(d, pick, emptyList()), "Yıllar İçinde", byYear(pick, tz, Mood.NOSTALJIK), Layout.YEARS)
+            }
+        }
+        // ay ay: kalabalık aylar
+        val months = inp.photos.filter { it.timeMs >= 0 }.groupingBy { yearOf(it.timeMs, tz) * 12 + monthOf(it.timeMs, tz) }.eachCount()
+            .filter { it.value >= 40 }.keys.sortedDescending()
+        for (ym in months) {
+            val y = ym / 12
+            val m = ym % 12
+            val inMonth = { c: Clip -> c.timeMs >= 0 && yearOf(c.timeMs, tz) == y && monthOf(c.timeMs, tz) == m }
+            out += Def("ay${y}_$m", TplGroup.YIL, "${MONTHS_TR[m]} $y", "O ayın günleri, gün gün", inMonth, inMonth) { p, v, d ->
+                val pick = Selector.pick(p, target(inp, p.size, 60))
+                val vids = videosFor(inp, v, pick.size)
+                val chapters = Selector.chrono(pick + vids).groupBy { Chapters.dateLabel(it.timeMs, tz) }
+                    .map { (t, cs) -> Chapter(t, cs, Mood.NESELI) }.sortedBy { it.clips.first().timeMs }
+                Production(tpl(d, pick, vids), "${MONTHS_TR[m]} $y", mergeNamed(chapters, 4), Layout.CATEGORY, photoSec = 3)
+            }
+        }
+        // geçmiş yıllarda bugün (±3 gün)
+        val today = java.util.Calendar.getInstance(tz).apply { timeInMillis = inp.nowMs }
+        val todayDoy = today.get(java.util.Calendar.DAY_OF_YEAR)
+        val onThisDay = { c: Clip ->
+            c.timeMs >= 0 && yearOf(c.timeMs, tz) < today.get(java.util.Calendar.YEAR) &&
+                kotlin.math.abs(java.util.Calendar.getInstance(tz).apply { timeInMillis = c.timeMs }.get(java.util.Calendar.DAY_OF_YEAR) - todayDoy) <= 3
+        }
+        out += Def("bugun", TplGroup.GENEL, "Geçmiş yıllarda bugün", "Bu haftanın önceki yıllardaki anıları", onThisDay, onThisDay, minPhotos = 6) { p, v, d ->
+            val pick = Selector.pick(p, target(inp, p.size, 80))
+            val vids = videosFor(inp, v, pick.size)
+            Production(tpl(d, pick, vids), "Geçmiş Yıllarda Bugün", byYear(Selector.chrono(pick + vids), tz, Mood.NOSTALJIK), Layout.YEARS)
+        }
+        // kişi × yıl ve kişinin bebeklik yılları
+        for (pi in named) {
+            val has = { c: Clip -> pi.id in c.persons }
+            val py = inp.photos.filter { has(it) && it.timeMs >= 0 }.groupingBy { yearOf(it.timeMs, tz) }.eachCount().filter { it.value >= 15 }.keys.sortedDescending()
+            for (y in py) {
+                val f = { c: Clip -> has(c) && c.timeMs >= 0 && yearOf(c.timeMs, tz) == y }
+                val age = if (pi.birthMs >= 0) " · " + ageYears(pi.birthMs, java.util.Calendar.getInstance(tz).apply { clear(); set(y, 6, 1) }.timeInMillis, tz) else ""
+                out += Def("p${pi.id}_y$y", TplGroup.KISI, "${pi.name} · $y", "O yılın ${pi.name} kareleri$age", f, f) { p, v, d ->
+                    val pick = Selector.pick(p, target(inp, p.size, 80))
+                    val vids = videosFor(inp, v, pick.size)
+                    Production(tpl(d, pick, vids), "${pi.name} · $y", byTime(Selector.chrono(pick + vids), tz), Layout.TIME)
+                }
+            }
+            if (pi.birthMs >= 0) {
+                val baby = { c: Clip -> has(c) && c.timeMs in (pi.birthMs - 2 * DAY)..(pi.birthMs + 3 * 365 * DAY) }
+                out += Def("p${pi.id}_bebek", TplGroup.KISI, "${People.genitive(pi.name)} bebekliği", "İlk 3 yıl, ay ay ve yaş yaş", baby, baby) { p, v, d ->
+                    val pick = Selector.pick(p, target(inp, p.size, 150))
+                    val vids = videosFor(inp, v, pick.size)
+                    Production(tpl(d, pick, vids), "${People.genitive(pi.name)} Bebekliği", byAge(Selector.chrono(pick + vids), pi.birthMs, tz), Layout.CATEGORY, transitions = TransitionStyle.ELEGANT)
+                }
+            }
+        }
+        // mevsim × yıl
+        val seasonsOf = listOf(Triple("yaz", "yazı", 5..7), Triple("kis", "kışı", 0..1), Triple("bahar", "baharı", 2..4), Triple("guz", "sonbaharı", 8..10))
+        for (y in years) for ((id, word, range) in seasonsOf) {
+            val f = { c: Clip -> c.timeMs >= 0 && yearOf(c.timeMs, tz) == y && monthOf(c.timeMs, tz) in range }
+            if (inp.photos.count(f) < 40) continue
+            out += Def("m_${id}_$y", TplGroup.MEVSIM, "$y $word", "O mevsimin günleri", f, f) { p, v, d ->
+                val pick = Selector.pick(p, target(inp, p.size, 80))
+                val vids = videosFor(inp, v, pick.size)
+                Production(tpl(d, pick, vids), "$y ${word.replaceFirstChar { it.titlecase(java.util.Locale("tr")) }}", byTime(Selector.chrono(pick + vids), tz), Layout.TIME)
             }
         }
 
@@ -375,6 +456,14 @@ object Templates {
             montage(inp, d, v, everyone, 10, "Bir Dakikada Biz", smiles = false, single = true)
         }
         val lastYear = { c: Clip -> c.isVideo && c.timeMs >= inp.nowMs - 365 * DAY && (everyone.isEmpty() || c.persons.any { it in everyone }) }
+        val videoYears = inp.videos.filter { it.timeMs >= 0 && (everyone.isEmpty() || it.persons.any { p -> p in everyone }) }
+            .groupingBy { yearOf(it.timeMs, tz) }.eachCount().filter { it.value >= MIN_VIDEOS }.keys.sortedDescending()
+        for (y in videoYears) {
+            val f = { c: Clip -> c.isVideo && c.timeMs >= 0 && yearOf(c.timeMs, tz) == y && (everyone.isEmpty() || c.persons.any { it in everyone }) }
+            out += Def("v_$y", TplGroup.VIDEO, "$y videoları", "O yılın videolarından kısa kesitler", all, f, videoOnly = true) { _, v, d ->
+                montage(inp, d, v, everyone, 60, "$y", smiles = false)
+            }
+        }
         out += Def("v_son", TplGroup.VIDEO, "Son 12 ayın videoları", "Geçen yılın en güzel video anları", all, lastYear, videoOnly = true) { _, v, d ->
             montage(inp, d, v, everyone, 60, "Son Bir Yıl", smiles = false)
         }
@@ -393,7 +482,7 @@ object Templates {
     }
 
     private fun videosFor(inp: TemplateInput, v: List<Clip>, photoCount: Int): List<Clip> =
-        if (inp.includeVideos) Selector.pickVideos(v, photoCount) else emptyList()
+        if (inp.includeVideos) Selector.pickVideos(v, photoCount, inp.tz) else emptyList()
 
     private fun byTime(clips: List<Clip>, tz: TimeZone): List<Chapter> =
         Selector.buildChapters(Layout.TIME, Selector.chrono(clips), tz)
@@ -524,7 +613,12 @@ object Templates {
         if (scored.isEmpty()) return null
         // olay başına en çok iki video; puana göre
         val perEvent = scored.groupBy { it.first.event }.flatMap { (_, l) -> l.sortedByDescending { it.second.second }.take(2) }
-        val chosen = perEvent.sortedByDescending { it.second.second }.take(limit).map { (v, w) ->
+        // yıllara dengeli: yeni telefonların videoları puanda öne geçse de eski yıllar kolajdan düşmez
+        val quotas = if (perEvent.size > limit) Selector.yearQuotas(perEvent.map { it.first }, limit, inp.tz) else null
+        val picked = if (quotas == null) perEvent.sortedByDescending { it.second.second }.take(limit)
+        else perEvent.groupBy { if (it.first.timeMs < 0) -1 else yearOf(it.first.timeMs, inp.tz) }
+            .flatMap { (y, l) -> l.sortedByDescending { it.second.second }.take(quotas[y] ?: 0) }
+        val chosen = picked.map { (v, w) ->
             v.copy(startUs = w.first, maxUs = MONTAGE_US, score = w.second.toDouble())
         }
         val clips = Selector.chrono(chosen)
@@ -535,8 +629,24 @@ object Templates {
 
     // ------------------------------------------------------------------ tarih yardımcıları
 
-    fun yearOf(ms: Long, tz: TimeZone) = cal(ms, tz).get(Calendar.YEAR)
-    private fun monthOf(ms: Long, tz: TimeZone) = if (ms < 0) -1 else cal(ms, tz).get(Calendar.MONTH)
+    fun yearOf(ms: Long, tz: TimeZone) = ym(ms, tz) / 12
+    private fun monthOf(ms: Long, tz: TimeZone) = if (ms < 0) -1 else ym(ms, tz) % 12
+
+    /**
+     * yıl*12+ay; yerel gün başına önbellekli (katalog yüzlerce şablonda on binlerce kareyi süzer,
+     * her seferinde Calendar oluşturmak telefonda saniyeler sürer).
+     */
+    private fun ym(ms: Long, tz: TimeZone): Int {
+        val day = Math.floorDiv(ms + tz.getOffset(ms), DAY)
+        val key = day * 65_536 + (tz.id.hashCode() and 0xffff)
+        ymCache[key]?.let { return it }
+        val c = cal(ms, tz)
+        val v = c.get(Calendar.YEAR) * 12 + c.get(Calendar.MONTH)
+        if (ymCache.size > 200_000) ymCache.clear()
+        ymCache[key] = v
+        return v
+    }
+    private val ymCache = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private fun cal(ms: Long, tz: TimeZone) = Calendar.getInstance(tz).apply { timeInMillis = ms }
 
     fun monthsBetween(fromMs: Long, toMs: Long, tz: TimeZone): Int {

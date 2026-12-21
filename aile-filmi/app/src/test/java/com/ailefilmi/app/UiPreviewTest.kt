@@ -131,6 +131,17 @@ class UiPreviewTest {
         JobState.plan = Plan(s, chapters, stats, 12 * 60_000L + 34_000L, prod)
         JobState.phase = JobState.Phase.READY
         JobState.message = ""
+        // örnek arşiv raporu: 2016-2017 telefonda yok (bulutta), 2018'in çoğu kapalı klasörde
+        val tz = java.util.TimeZone.getDefault()
+        fun at(y: Int) = java.util.Calendar.getInstance(tz).apply { clear(); set(y, 5, 1) }.timeInMillis
+        JobState.diagnosis = Diagnosis(tz).apply {
+            for ((y, n) in mapOf(2015 to 900, 2016 to 2, 2017 to 0, 2018 to 600, 2019 to 1800, 2020 to 2400)) {
+                if (n > 0) add(at(y), Diagnosis.Stage.FOUND, n)
+            }
+            add(at(2018), Diagnosis.Stage.FOLDER, 450)
+            add(at(2019), Diagnosis.Stage.FAMILY, 300)
+            pending = 1240
+        }
     }
 
     private fun idle(rounds: Int = 6) {
@@ -176,6 +187,7 @@ class UiPreviewTest {
     @Test
     fun emptyScreenRenders() {
         JobState.people = emptyList(); JobState.templates = emptyList(); JobState.plan = null; JobState.phase = JobState.Phase.IDLE
+        JobState.diagnosis = null
         val act = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         idle()
         val root = act.window.decorView.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as FrameLayout

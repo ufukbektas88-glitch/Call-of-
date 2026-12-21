@@ -112,6 +112,24 @@ enum class Look(val tr: String, val desc: String) {
     VIVID("Canlı", "Doygun, parlak renkler"),
     VINTAGE("Nostaljik", "Solgun, sıcak, eski film"),
     MONO("Siyah-beyaz", "Zamansız klasik"),
+    WARM("Sıcak yaz", "Altın saat ışığı"),
+    COOL("Serin", "Mavi, ferah tonlar"),
+    PASTEL("Pastel", "Açık, yumuşak, rüya gibi"),
+    DRAMA("Dramatik", "Güçlü kontrast, koyu kenarlar"),
+    FILM("Film", "Analog film rengi ve greni"),
+}
+
+/**
+ * Yazı stili: başlık yazı tipi, vurgu rengi (çizgiler, alt yazılar), büyük harf.
+ * [family] Android sistem yazı tipi adı.
+ */
+enum class TitleStyle(val tr: String, val family: String, val style: Int, val accent: Int, val upper: Boolean, val spacing: Float) {
+    CLASSIC("Klasik", "serif", android.graphics.Typeface.BOLD, 0xFFD6B878.toInt(), false, 0.02f),
+    MODERN("Modern", "sans-serif-medium", android.graphics.Typeface.BOLD, 0xFFFFFFFF.toInt(), true, 0.06f),
+    ELEGANT("Zarif", "serif", android.graphics.Typeface.ITALIC, 0xFFE8B4A6.toInt(), false, 0.01f),
+    PLAYFUL("Neşeli", "casual", android.graphics.Typeface.BOLD, 0xFFFFC94D.toInt(), false, 0.0f),
+    MINIMAL("Minimal", "sans-serif-light", android.graphics.Typeface.NORMAL, 0xFFBFD8E8.toInt(), true, 0.22f),
+    CINEMA("Sinema", "sans-serif-condensed", android.graphics.Typeface.BOLD, 0xFFE0C080.toInt(), true, 0.12f),
 }
 
 /** Çıktı biçimi: [w]:[h] oranı. */
@@ -151,6 +169,10 @@ data class Settings(
     val transitions: TransitionStyle = TransitionStyle.ELEGANT,
     /** Renk görünümü (filtre). */
     val look: Look = Look.CINEMATIC,
+    /** Başlık ve yazı stili. */
+    val titleStyle: TitleStyle = TitleStyle.CLASSIC,
+    /** Film süresi hedefi (dakika); 0 = otomatik. Fotoğraf sayısından önceliklidir. */
+    val minutes: Int = 0,
     /** Video biçimi: YouTube 16:9, Reels/Shorts 9:16, Instagram 1:1. */
     val format: VideoFormat = VideoFormat.LANDSCAPE,
     /** 2.39:1 sinema bantları. */
@@ -165,7 +187,8 @@ data class Settings(
         targetCount = targetCount, layout = layout, includeVideos = includeVideos,
         excludeScreenshots = excludeScreenshots, includeMessaging = includeMessaging,
         enabledCategories = enabledCategories, excludedYears = excludedYears,
-        template = template, contextShots = contextShots,
+        template = template, contextShots = contextShots, minutes = minutes,
+        photoSec = if (minutes > 0) photoSec else Settings().photoSec,
     )
 }
 

@@ -22,7 +22,20 @@ import kotlin.math.min
  * Her fotoğrafı ve kartı film çözünürlüğünde (w×h, 16:9) tek bir kareye işler:
  * yatay fotoğraf yüze odaklı doldurulur; dikey/kare fotoğraf bulanık arka plan üstüne sığdırılır.
  */
-class Renderer(private val ctx: Context, private val w: Int, private val h: Int, private val dir: File) {
+class Renderer(private val ctx: Context, private val w: Int, private val h: Int, private val dir: File, private val style: TitleStyle = TitleStyle.CLASSIC) {
+    /** Stilin başlık yazı tipi. */
+    private fun titleFace(bold: Boolean = true): Typeface {
+        val base = Typeface.create(style.family, Typeface.NORMAL)
+        val st = when {
+            style.style == Typeface.ITALIC -> Typeface.ITALIC
+            bold && style.style == Typeface.BOLD -> Typeface.BOLD
+            else -> Typeface.NORMAL
+        }
+        return Typeface.create(base, st)
+    }
+    private fun accent(alpha: Int = 220) = Color.argb(alpha, Color.red(style.accent), Color.green(style.accent), Color.blue(style.accent))
+    private fun t(text: String) = if (style.upper) text.uppercase(java.util.Locale("tr")) else text
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     /** Yazı ölçüsü birimi: kısa kenar (dikey/kare biçimlerde de yazılar orantılı kalsın). */
     private val u = min(w, h) * (if (h > w) 1.15f else 1f)
@@ -152,7 +165,7 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
         // ince altın çizgi + metin
         val x = w * 0.045f
         val base = lh - u * 0.055f
-        val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 214, 184, 120) }
+        val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent() }
         c.drawRect(x, base - p.textSize * 1.25f, x + w * 0.03f, base - p.textSize * 1.25f + max(2f, u * 0.003f), lp)
         c.drawText(text, x, base, p)
     }
@@ -160,18 +173,19 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
     /** Bölüm başlığı (yıl kartında dev yıl rakamı). */
     fun titleLayer(title: String, subtitle: String, yearCard: Boolean): TextLayer = layer(0f, 0.2f, 1f, 0.8f) { c, lw, lh ->
         val cy = lh * 0.5f
-        val tf = Typeface.create(Typeface.SERIF, if (yearCard) Typeface.BOLD else Typeface.NORMAL)
+        val tf = titleFace(bold = yearCard || style != TitleStyle.CLASSIC)
         val p = textPaint(Color.rgb(250, 244, 232), u * (if (yearCard) 0.2f else 0.095f), tf)
-        if (yearCard) p.letterSpacing = 0.08f
+        p.letterSpacing = if (yearCard) 0.08f else style.spacing
+        val title = t(title)
         p.setShadowLayer(u * 0.01f, 0f, u * 0.004f, Color.argb(160, 0, 0, 0))
         fit(p, title, lw * 0.84f)
         val baseY = cy + p.textSize * 0.32f
         c.drawText(title, lw / 2f, baseY, p)
-        val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 214, 184, 120) }
+        val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent() }
         val lineY = baseY - p.textSize * 1.08f
         c.drawRect(lw / 2f - w * 0.05f, lineY, lw / 2f + w * 0.05f, lineY + max(2f, u * 0.004f), lp)
         if (subtitle.isNotEmpty()) {
-            val s = textPaint(Color.rgb(226, 210, 178), u * 0.04f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL))
+            val s = textPaint(accent(235), u * 0.04f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL))
             s.letterSpacing = 0.16f
             s.setShadowLayer(u * 0.006f, 0f, u * 0.002f, Color.argb(160, 0, 0, 0))
             fit(s, subtitle.uppercase(java.util.Locale("tr")), lw * 0.84f)
@@ -180,13 +194,15 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
     }
 
     /** Açılış başlığı: sol altta büyük başlık ve tarih aralığı. */
-    fun coverTitleLayer(title: String, subtitle: String): TextLayer = layer(0f, 0.6f, 1f, 1f) { c, lw, lh ->
-        val p = textPaint(Color.WHITE, u * 0.115f, Typeface.create(Typeface.SERIF, Typeface.BOLD), Paint.Align.LEFT)
+    fun coverTitleLayer(title0: String, subtitle: String): TextLayer = layer(0f, 0.6f, 1f, 1f) { c, lw, lh ->
+        val title = t(title0)
+        val p = textPaint(Color.WHITE, u * 0.115f, titleFace(), Paint.Align.LEFT)
+        p.letterSpacing = style.spacing
         p.setShadowLayer(u * 0.01f, 0f, u * 0.004f, Color.argb(170, 0, 0, 0))
         fit(p, title, w * 0.86f)
         c.drawText(title, w * 0.07f, lh - u * 0.14f, p)
         if (subtitle.isNotEmpty()) {
-            val s = textPaint(Color.rgb(226, 208, 168), u * 0.045f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL), Paint.Align.LEFT)
+            val s = textPaint(accent(240), u * 0.045f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL), Paint.Align.LEFT)
             s.letterSpacing = 0.14f
             c.drawText(subtitle.uppercase(java.util.Locale("tr")), w * 0.07f, lh - u * 0.07f, s)
         }
@@ -194,7 +210,7 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
 
     /** Kapanış: ortada iki satır, altta küçük künye. */
     fun outroLayer(line1: String, line2: String): TextLayer = layer(0f, 0.3f, 1f, 0.7f) { c, lw, lh ->
-        val p = textPaint(Color.rgb(250, 244, 232), u * 0.085f, Typeface.create(Typeface.SERIF, Typeface.ITALIC))
+        val p = textPaint(Color.rgb(250, 244, 232), u * 0.085f, if (style == TitleStyle.CLASSIC) Typeface.create(Typeface.SERIF, Typeface.ITALIC) else titleFace(false))
         fit(p, line1, lw * 0.84f)
         c.drawText(line1, lw / 2f, lh * 0.5f, p)
         if (line2.isNotEmpty()) {
@@ -246,12 +262,13 @@ class Renderer(private val ctx: Context, private val w: Int, private val h: Int,
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
         paint.shader = null
         if (title.isNotEmpty()) {
-            val p = textPaint(Color.WHITE, u * 0.115f, Typeface.create(Typeface.SERIF, Typeface.BOLD), Paint.Align.LEFT)
-            fit(p, title, w * 0.86f)
-            c.drawText(title, w * 0.07f, h - u * 0.14f, p)
+            val p = textPaint(Color.WHITE, u * 0.115f, titleFace(), Paint.Align.LEFT)
+            p.letterSpacing = style.spacing
+            fit(p, t(title), w * 0.86f)
+            c.drawText(t(title), w * 0.07f, h - u * 0.14f, p)
         }
         if (subtitle.isNotEmpty()) {
-            val s = textPaint(Color.rgb(226, 208, 168), u * 0.045f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL), Paint.Align.LEFT)
+            val s = textPaint(accent(240), u * 0.045f, Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL), Paint.Align.LEFT)
             s.letterSpacing = 0.12f
             fit(s, subtitle, w * 0.86f)
             c.drawText(subtitle.uppercase(java.util.Locale("tr")), w * 0.07f, h - u * 0.07f, s)

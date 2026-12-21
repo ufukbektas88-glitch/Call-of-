@@ -245,11 +245,50 @@ void main() {
         col = t < 0.5 ? tapA(p) * (1.0 - ease(t * 2.0)) : tapB(p) * ease(t * 2.0 - 1.0);
     }
 
-    // uGrade: 0 doğal, 1 sinematik, 2 canlı, 3 nostaljik, 4 siyah-beyaz
+    // uGrade: 0 doğal, 1 sinematik, 2 canlı, 3 nostaljik, 4 siyah-beyaz, 5 sıcak, 6 serin, 7 pastel, 8 dramatik, 9 film
     float vig = length((p - 0.5) * vec2(1.0, 1.0 / uAspect * 1.6)) * 1.35;
     float grain = hash(floor(p * uRes) + vec2(mod(uTime * 37.0, 509.0), mod(uTime * 61.0, 487.0))) - 0.5;
     col = clamp(col, 0.0, 1.0);
-    if (uGrade > 3.5) {
+    if (uGrade > 8.5) {
+        // Kodak tarzı film: sıcak vurgular, yeşilimsi gölgeler, yumuşak omuz, belirgin gren
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.3);
+        col = mix(col, col * vec3(0.96, 1.02, 0.98), 1.0 - l);
+        col = mix(col, col * vec3(1.06, 1.0, 0.9), l);
+        col = 1.0 - exp(-col * 1.9) * 0.98;
+        col *= mix(1.0, 0.76, smoothstep(0.42, 1.05, vig));
+        col += grain * 0.035;
+    } else if (uGrade > 7.5) {
+        // dramatik: yüksek kontrast, düşük doygunluk, koyu vinyet
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.55);
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        col = mix(vec3(l), col, 0.82);
+        col *= vec3(0.98, 1.0, 1.04);
+        col *= mix(1.0, 0.62, smoothstep(0.36, 1.0, vig));
+        col += grain * 0.02;
+    } else if (uGrade > 6.5) {
+        // pastel: açık, yumuşak, düşük kontrast
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        col = mix(vec3(l), col, 0.85);
+        col = col * 0.82 + 0.16;
+        col *= vec3(1.02, 0.99, 1.03);
+        col += grain * (1.5 / 255.0);
+    } else if (uGrade > 5.5) {
+        // serin: mavi-turkuaz tonlar
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.2);
+        col *= vec3(0.93, 1.0, 1.08);
+        col *= mix(1.0, 0.84, smoothstep(0.45, 1.05, vig));
+        col += grain * (1.5 / 255.0);
+    } else if (uGrade > 4.5) {
+        // sıcak yaz: altın saat
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.18);
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        col = mix(vec3(l), col, 1.12);
+        col *= vec3(1.08, 1.01, 0.86);
+        col += vec3(0.03, 0.015, 0.0) * (1.0 - l);
+        col *= mix(1.0, 0.82, smoothstep(0.45, 1.05, vig));
+        col += grain * (1.5 / 255.0);
+    } else if (uGrade > 3.5) {
         float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
         l = mix(l, l * l * (3.0 - 2.0 * l), 0.35);
         col = vec3(l) * vec3(1.0, 0.995, 0.985);

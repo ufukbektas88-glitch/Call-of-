@@ -45,10 +45,10 @@ object Library {
         return MESSAGING.any { b.contains(it) }
     }
 
-    fun scan(ctx: Context, s: Settings, cancelled: () -> Boolean = { false }): List<Asset> {
+    fun scan(ctx: Context, s: Settings, cancelled: () -> Boolean = { false }, diag: Diagnosis? = null): List<Asset> {
         val out = ArrayList<Asset>()
-        query(ctx, false, s, out, cancelled)
-        if (s.includeVideos) query(ctx, true, s, out, cancelled)
+        query(ctx, false, s, out, cancelled, diag)
+        if (s.includeVideos) query(ctx, true, s, out, cancelled, diag)
         return out
     }
 
@@ -61,7 +61,7 @@ object Library {
         return false
     }
 
-    private fun query(ctx: Context, video: Boolean, s: Settings, out: MutableList<Asset>, cancelled: () -> Boolean) {
+    private fun query(ctx: Context, video: Boolean, s: Settings, out: MutableList<Asset>, cancelled: () -> Boolean, diag: Diagnosis?) {
         val base = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val proj = arrayListOf(
@@ -81,25 +81,36 @@ object Library {
             while (c.moveToNext()) {
                 if (cancelled()) return
                 val bucket = c.getString(iB) ?: ""
-                if (excludedBucket(bucket, s)) continue
                 val mime = c.getString(iM) ?: ""
-                if (!video && (mime == "image/gif" || mime == "image/svg+xml")) continue
                 val w = c.getInt(iW)
                 val h = c.getInt(iH)
-                if (!video && w > 0 && h > 0 && minOf(w, h) < MIN_SHORT_SIDE) continue
                 val dur = if (video) c.getLong(iD) else 0L
-                if (video && dur < 2000) continue
                 val taken = if (c.isNull(iTaken)) -1L else c.getLong(iTaken).takeIf { it > 0 } ?: -1L
+                val modified = c.getLong(iMod) * 1000
+                val name = c.getString(iN) ?: ""
+                val excluded = excludedBucket(bucket, s)
+                val small = !video && ((mime == "image/gif" || mime == "image/svg+xml") || (w > 0 && h > 0 && minOf(w, h) < MIN_SHORT_SIDE))
+                if (diag != null) {
+                    if (video) diag.videos++
+                    else {
+                        val t = Dates.resolve(taken, modified, name)
+                        diag.add(t, Diagnosis.Stage.FOUND)
+                        if (excluded) diag.add(t, Diagnosis.Stage.FOLDER) else if (small) diag.add(t, Diagnosis.Stage.SMALL)
+                        diag.folder(bucket, t, excluded || small)
+                    }
+                }
+                if (excluded || small) continue
+                if (video && dur < 2000) continue
                 out += Asset(
                     uri = ContentUris.withAppendedId(base, c.getLong(iId)),
                     isVideo = video,
                     takenMs = taken,
-                    modifiedMs = c.getLong(iMod) * 1000,
+                    modifiedMs = modified,
                     width = w,
                     height = h,
                     durationMs = dur,
                     bucket = bucket,
-                    name = c.getString(iN) ?: "",
+                    name = name,
                     social = social(bucket),
                 )
             }

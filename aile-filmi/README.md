@@ -3,6 +3,25 @@
 Telefondaki fotoğraf ve videolardan, **seçim yapmana gerek kalmadan** tek bir aile filmi hazırlayan Android uygulaması.
 Her şey telefonda işlenir. Uygulamanın **internet izni yoktur**; hiçbir şey dışarı gönderilmez.
 
+## v6 yenilikleri
+
+- **Eski yıllar artık filmden düşmüyor.** Seçim yıl kotalarıyla yapılır: her yıl, fotoğraf sayısının 0,4. kuvveti oranında pay alır,
+  kalite karşılaştırması yıl içinde yapılır. Eski telefonların düşük çözünürlüklü kareleri yeni yılların net kareleriyle yarışmaz.
+  Videolar ve video kolajları da yıllara dengeli seçilir (önceden hepsi tek yıldan gelebiliyordu).
+- **Arşiv raporu:** her yıl için kaç fotoğraf bulundu, kaçı klasör/çözünürlük/bulanıklık/benzerlik/kişi yüzünden elendi, kaçı filme girdi.
+  "Bu yıl neden yok?" sorusuna açık cevap verir (ör. "2014: telefonda neredeyse hiç fotoğraf yok → büyük olasılıkla yalnızca bulutta").
+  Kaydet/paylaş: İndirilenler/AileFilmi.
+- **40 bin fotoğraflık arşivler:** ilk çözümleme yıllara serpiştirilmiş sırayla yapılır (önce her yıldan bir kısmı), kalan süre gösterilir;
+  "Eldekilerle devam" ile çözümlenenlerle hemen plan yapılır, kalanlar sonraki taramada kaldığı yerden sürer.
+- **Yüzlerce film türü:** sınırsız yıl özeti, her ay (40+ kare), "Geçmiş yıllarda bugün", kişi × yıl ("Elif · 2017 — 3 yaşında"),
+  bebeklik, mevsim × yıl, yıl yıl video kolajları, "Her yıldan en güzel 12 an". 16 yıllık 40 bin karelik denemede 383 film türü çıktı.
+  Film türü arama kutusu.
+- **10 filtre** (Sıcak yaz, Serin, Pastel, Dramatik, Film eklendi), **6 yazı stili** (Klasik, Modern, Zarif, Neşeli, Minimal, Sinema),
+  **film süresi** seçimi (1–30 dk ya da otomatik).
+- **Yapay zekâ:** "✦ Sihirli film" tek dokunuşla en uygun film türünü seçer (tek kişi → onun hikâyesi; birden çok çocuk → "Çocuklarımız büyüyor";
+  çok yıllı arşiv → "Yıl yıl ailemiz"), görünümü ayarlar, plan bitince filmi kendisi oluşturur.
+  Bölüm kartlarına ML Kit sahne etiketlerinden alt yazı yazılır ("Deniz · Doğum günü · 42 anı").
+
 ## v5 yenilikleri
 
 - **Eksik eski fotoğraflar:** WhatsApp/Telegram/Instagram klasörleri artık varsayılan olarak taranır; İndirilenler, Takeout, Restored, Bluetooth hiçbir zaman dışlanmaz. En küçük kenar sınırı 600 piksele indi.
